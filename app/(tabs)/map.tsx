@@ -1,5 +1,5 @@
 import React, { startTransition, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Dimensions, Keyboard, PanResponder, Platform, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View, Alert as RNAlert, Linking, Modal } from 'react-native';
+import { ActivityIndicator, AppState, Dimensions, Keyboard, PanResponder, Platform, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View, Alert as RNAlert, Linking, Modal } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Ionicons } from '@expo/vector-icons';
 import { BlurView } from 'expo-blur';
@@ -31,6 +31,8 @@ import mcoRealPlaces from '../../src/services/mcoRealPlaces.json';
 import { FlightTrackerModal } from '../../src/components/FlightTrackerModal';
 import { matchLocationQuery } from '../../src/utils/searchMatcher';
 import { useResponsiveLayout } from '../../src/hooks/useResponsiveLayout';
+import { runtimeConfig } from '../../src/config/runtime';
+import { OrderAheadService } from '../../src/services/OrderAheadService';
 
 const { width, height } = Dimensions.get('window');
 const HUB_DELTA = {
@@ -1334,7 +1336,8 @@ export default function MapScreen() {
   const { isDualScreenOpen, isTablet, isWideScreen } = useResponsiveLayout();
   const [isDuoDeckOpen, setIsDuoDeckOpen] = useState(true);
   const styles = useMemo(() => createStyles(theme, isDark), [theme, isDark]);
-  const isMapboxActive = process.env.EXPO_PUBLIC_USE_MAPBOX === 'true';
+  const isMapboxActive = runtimeConfig.mapboxEnabled;
+  const locationWatcherRef = useRef<{ remove: () => void } | null>(null);
   const lastLoadedCenter = useRef<Coordinates | null>(null);
   const didAutoFocusUserLocation = useRef(false);
   const latestAirportCode = useRef('');
@@ -1379,6 +1382,7 @@ export default function MapScreen() {
   const [navDistanceRemaining, setNavDistanceRemaining] = useState(0);
   const [navDurationRemaining, setNavDurationRemaining] = useState(0);
   const [locationError, setLocationError] = useState<string | null>(null);
+  const [locationCanAskAgain, setLocationCanAskAgain] = useState(true);
   const [isLoadingLocations, setIsLoadingLocations] = useState(true);
   const [isPoiLoading, setIsPoiLoading] = useState(false);
   const [isPlaceIntelModalVisible, setIsPlaceIntelModalVisible] = useState(false);
@@ -1690,79 +1694,64 @@ export default function MapScreen() {
     }
   }, [activeAirportCenter, activeAirportCode]);
 
-  useEffect(() => {
-    let isMounted = true;
-    let subscription: { remove: () => void } | null = null;
+  const stopLocationWatcher = useCallback(() => {
+    if (locationWatcherRef.current && typeof locationWatcherRef.current.remove === 'function') {
+      try {
+        locationWatcherRef.current.remove();
+      } catch (e) {
+        console.warn('Failed to remove location subscription:', e);
+      }
+    }
+    locationWatcherRef.current = null;
+  }, []);
 
-    const initializeMap = async () => {
-      setSelectedLocation(null);
-      setIsUtilityPanelVisible(false);
-      setIsPlaceIntelModalVisible(false);
-      setIsAddPlaceModalVisible(false);
-      setUtilityMode('ALL');
-      setCuratedLayer('ALL');
-      setSelectedType('ALL');
-      focusMap(activeAirportCenter, HUB_DELTA);
-      void loadLocations(activeAirportCenter, true, false);
+  const syncDeviceLocation = useCallback(
+    async (options?: { shouldRequest?: boolean; focusOnUser?: boolean; requireFresh?: boolean }) => {
+      const shouldRequest = options?.shouldRequest ?? false;
+      const focusOnUser = options?.focusOnUser ?? false;
+      const requireFresh = options?.requireFresh ?? false;
 
       try {
-        const permission = await DeviceLocationService.requestForegroundPermission();
-        if (!isMounted) return;
-
-        if (permission.status !== 'granted') {
-          setLocationError(`Location permission is off. Showing ${activeAirportCode} hub view instead.`);
-          return;
-        }
-
-        setLocationError(null);
-
         // Check for Capt. Riley mock location for testing Orlando Airport (MCO)
         if (profile?.fullName?.toLowerCase().startsWith('capt. riley')) {
           const mcoCoords = { latitude: 28.43115, longitude: -81.30808 };
+          setLocationError(null);
+          setLocationCanAskAgain(true);
           setUserLocation(mcoCoords);
           setMapAirportCode('MCO');
           focusMap(mcoCoords, HUB_DELTA);
           await loadLocations(mcoCoords, true, true);
-          return;
+          return true;
         }
 
-        // Fetch location asynchronously without blocking map initialization
-        DeviceLocationService.getCurrentLocation()
-          .then((currentLocation) => {
-            if (!isMounted || !currentLocation) return;
-            setUserLocation(currentLocation);
-            const nearestAirport = findNearestAirport(currentLocation);
-            if (nearestAirport && nearestAirport.distanceMiles <= 50) {
-              setDetectedAirport({
-                ...nearestAirport.airport,
-                distanceMiles: nearestAirport.distanceMiles,
-              });
+        let perm = await DeviceLocationService.getForegroundPermissionStatus();
+        if (!perm.servicesEnabled) {
+          stopLocationWatcher();
+          setLocationCanAskAgain(false);
+          setLocationError(`Device Location Services are off. Showing ${activeAirportCode} hub view.`);
+          return false;
+        }
 
-              // Defaults to the nearest airport if user hasn't manually selected yet
-              if (!didManuallySelectMapAirport.current) {
-                const normalizedCode = nearestAirport.airport.code.toUpperCase();
-                const nextAirportCenter = getAirportCoordinates(normalizedCode) || activeAirportCenter;
-                setMapAirportCode(normalizedCode);
-                focusMap(nextAirportCenter, displayMode === 'AIRPORT' ? HUB_DELTA : RADIUS_DELTA);
-                didManuallySelectMapAirport.current = false; // preserve default mode
-              }
-            }
+        if (perm.status !== 'granted' && shouldRequest && perm.canAskAgain) {
+          const requested = await DeviceLocationService.requestForegroundPermission();
+          perm = { ...requested, servicesEnabled: true };
+        }
 
-            if (
-              !didAutoFocusUserLocation.current &&
-              getDistanceMiles(activeAirportCenter, currentLocation) <= 25
-            ) {
-              focusMap(currentLocation, USER_DELTA);
-              didAutoFocusUserLocation.current = true;
-            }
-          })
-          .catch((err) => {
-            console.warn('Non-blocking location read skipped or failed:', err);
-          });
+        if (perm.status !== 'granted') {
+          stopLocationWatcher();
+          setLocationCanAskAgain(Boolean(perm.canAskAgain));
+          setLocationError(
+            perm.canAskAgain
+              ? `Location permission is off. Showing ${activeAirportCode} hub view.`
+              : `Location access is turned off in Settings. Showing ${activeAirportCode} hub view.`
+          );
+          return false;
+        }
 
-        subscription = await DeviceLocationService.watchLocation((coords) => {
-          if (!isMounted) return;
-          if (profile?.fullName?.toLowerCase().startsWith('capt. riley')) return;
+        setLocationError(null);
+        setLocationCanAskAgain(true);
+
+        const applyCoordinates = (coords: DeviceCoordinates, forceCenter: boolean) => {
           setUserLocation(coords);
           const nearestAirport = findNearestAirport(coords);
           if (nearestAirport && nearestAirport.distanceMiles <= 50) {
@@ -1771,72 +1760,150 @@ export default function MapScreen() {
               distanceMiles: nearestAirport.distanceMiles,
             });
 
-            // Auto-switch to nearby airport if user hasn't manually selected yet
             if (!didManuallySelectMapAirport.current) {
               const normalizedCode = nearestAirport.airport.code.toUpperCase();
               if (normalizedCode !== activeAirportCode) {
                 const nextAirportCenter = getAirportCoordinates(normalizedCode) || activeAirportCenter;
                 setMapAirportCode(normalizedCode);
                 focusMap(nextAirportCenter, displayMode === 'AIRPORT' ? HUB_DELTA : RADIUS_DELTA);
-                didManuallySelectMapAirport.current = false; // preserve default mode
+                didManuallySelectMapAirport.current = false;
               }
             }
           }
 
-          // In-App Turn-by-Turn Waypoint Advancement Logic
-          if (isNavigatingRef.current && navigationStepsRef.current.length > 0) {
-            const steps = navigationStepsRef.current;
-            const currentIndex = currentNavStepIndexRef.current;
-            
-            if (currentIndex < steps.length) {
-              const currentStep = steps[currentIndex];
-              const stepLocation = currentStep.maneuver.location;
-              if (stepLocation && stepLocation.length === 2) {
-                const stepCoords = {
-                  latitude: stepLocation[1],
-                  longitude: stepLocation[0],
-                };
-                
-                const distanceToNextStep = getDistanceMiles(coords, stepCoords) * 1609.34; // in meters
-                
-                // If user is within 15 meters of the waypoint, advance to next step
-                if (distanceToNextStep < 15 && currentIndex < steps.length - 1) {
-                  const nextIndex = currentIndex + 1;
-                  setCurrentNavStepIndex(nextIndex);
-                  currentNavStepIndexRef.current = nextIndex;
-                }
-              }
-              
-              // Recalculate remaining total path distance
-              let remainingMeters = 0;
-              for (let i = currentIndex; i < steps.length; i++) {
-                remainingMeters += steps[i].distance;
-              }
-              setNavDistanceRemaining(remainingMeters);
-              setNavDurationRemaining(remainingMeters / 1.4); // walking pace ~1.4 m/s
-            }
+          if (
+            forceCenter ||
+            (!didAutoFocusUserLocation.current && getDistanceMiles(activeAirportCenter, coords) <= 25)
+          ) {
+            focusMap(coords, USER_DELTA);
+            didAutoFocusUserLocation.current = true;
           }
-        });
+        };
+
+        // Fetch location asynchronously without blocking map rendering
+        void DeviceLocationService.getCurrentLocation({
+          requireFresh,
+          promptIfNeeded: false,
+        })
+          .then((currentLocation) => {
+            if (!currentLocation) return;
+            applyCoordinates(currentLocation, focusOnUser);
+          })
+          .catch((err) => {
+            console.warn('Non-blocking location read skipped or failed:', err);
+          });
+
+        // Start or restart live GPS watcher if not already running
+        if (!locationWatcherRef.current) {
+          const subscription = await DeviceLocationService.watchLocation((coords) => {
+            if (profile?.fullName?.toLowerCase().startsWith('capt. riley')) return;
+            applyCoordinates(coords, false);
+
+            // In-App Turn-by-Turn Waypoint Advancement Logic
+            if (isNavigatingRef.current && navigationStepsRef.current.length > 0) {
+              const steps = navigationStepsRef.current;
+              const currentIndex = currentNavStepIndexRef.current;
+
+              if (currentIndex < steps.length) {
+                const currentStep = steps[currentIndex];
+                const stepLocation = currentStep.maneuver.location;
+                if (stepLocation && stepLocation.length === 2) {
+                  const stepCoords = {
+                    latitude: stepLocation[1],
+                    longitude: stepLocation[0],
+                  };
+
+                  const distanceToNextStep = getDistanceMiles(coords, stepCoords) * 1609.34;
+                  if (distanceToNextStep < 15 && currentIndex < steps.length - 1) {
+                    const nextIndex = currentIndex + 1;
+                    setCurrentNavStepIndex(nextIndex);
+                    currentNavStepIndexRef.current = nextIndex;
+                  }
+                }
+
+                let remainingMeters = 0;
+                for (let i = currentIndex; i < steps.length; i++) {
+                  remainingMeters += steps[i].distance;
+                }
+                setNavDistanceRemaining(remainingMeters);
+                setNavDurationRemaining(remainingMeters / 1.4);
+              }
+            }
+          });
+          locationWatcherRef.current = subscription;
+        }
+
+        return true;
       } catch (error) {
-        if (!isMounted) return;
         setLocationError(`Unable to read device location right now. Showing ${activeAirportCode} hub view.`);
         console.warn('Failed to initialize device location:', error);
+        return false;
       }
-    };
+    },
+    [
+      activeAirportCenter,
+      activeAirportCode,
+      displayMode,
+      focusMap,
+      loadLocations,
+      profile?.fullName,
+      stopLocationWatcher,
+    ]
+  );
 
-    void initializeMap();
+  const handleLocateMeRequest = useCallback(async () => {
+    if (userLocation) {
+      focusMap(userLocation, USER_DELTA);
+      return;
+    }
+
+    const granted = await syncDeviceLocation({
+      shouldRequest: true,
+      focusOnUser: true,
+      requireFresh: true,
+    });
+
+    if (!granted && !locationCanAskAgain) {
+      RNAlert.alert(
+        'Enable Location in Settings',
+        'Location access is currently disabled for YoFly Crew. Open Settings and set Location to "While Using the App" or "Always".',
+        [
+          { text: 'Cancel', style: 'cancel' },
+          { text: 'Open Settings', onPress: () => void Linking.openSettings() },
+        ]
+      );
+    }
+  }, [focusMap, locationCanAskAgain, syncDeviceLocation, userLocation]);
+
+  useEffect(() => {
+    setSelectedLocation(null);
+    setIsUtilityPanelVisible(false);
+    setIsPlaceIntelModalVisible(false);
+    setIsAddPlaceModalVisible(false);
+    setUtilityMode('ALL');
+    setCuratedLayer('ALL');
+    setSelectedType('ALL');
+    focusMap(activeAirportCenter, HUB_DELTA);
+    void loadLocations(activeAirportCenter, true, false);
+    void syncDeviceLocation({ shouldRequest: true });
 
     return () => {
-      isMounted = false;
-      if (subscription && typeof subscription.remove === 'function') {
-        try {
-          subscription.remove();
-        } catch (e) {
-          console.warn('Failed to remove location subscription:', e);
-        }
-      }
+      stopLocationWatcher();
     };
-  }, [activeAirportCenter, activeAirportCode, focusMap, loadLocations]);
+  }, [activeAirportCenter, activeAirportCode, focusMap, loadLocations, stopLocationWatcher, syncDeviceLocation]);
+
+  // Re-check GPS permissions immediately when returning from iOS/Android Settings
+  useEffect(() => {
+    const appStateSub = AppState.addEventListener('change', (nextState) => {
+      if (nextState === 'active') {
+        void syncDeviceLocation({ shouldRequest: false, requireFresh: true });
+      }
+    });
+
+    return () => {
+      appStateSub.remove();
+    };
+  }, [syncDeviceLocation]);
 
   // Removed auto-polling Google Places to protect API quotas. 
   // Directory fetches are strictly manual via the 'Refresh Businesses' button now.
@@ -1845,7 +1912,8 @@ export default function MapScreen() {
     useCallback(() => {
       // Pass 'false' to use the storage cache for instant tab focus loading.
       void loadLocations(lastLoadedCenter.current || activeAirportCenter, true, false);
-    }, [activeAirportCenter, loadLocations])
+      void syncDeviceLocation({ shouldRequest: false });
+    }, [activeAirportCenter, loadLocations, syncDeviceLocation])
   );
 
   useEffect(() => {
@@ -2984,8 +3052,8 @@ export default function MapScreen() {
       return;
     }
 
-    const token = process.env.EXPO_PUBLIC_MAPBOX_ACCESS_TOKEN || '';
-    if (!token) {
+    const token = runtimeConfig.mapboxAccessToken;
+    if (!runtimeConfig.isMapboxTokenValid) {
       RNAlert.alert('Configuration Error', 'Mapbox access token is missing.');
       return;
     }
@@ -3158,24 +3226,33 @@ export default function MapScreen() {
   };
 
   const handleNavigationPress = (location: CrewLocation) => {
-    RNAlert.alert(
-      'Navigate to ' + location.name,
-      'Choose navigation option:',
-      [
-        {
-          text: '🌐 Start In-App Walk Guidance',
-          onPress: () => void startInAppNavigation(location.name, location.coordinate),
-        },
-        {
-          text: '🗺️ Open in Apple Maps',
-          onPress: () => openNativeMapsDirectly(location.name, location.coordinate),
-        },
-        {
-          text: 'Cancel',
-          style: 'cancel',
-        },
-      ]
-    );
+    const canOrderAhead = OrderAheadService.isOrderAheadEligible(location);
+    const nativeMapsLabel = Platform.OS === 'ios' ? '🗺️ Open in Apple Maps' : '🗺️ Open in Google Maps';
+
+    const buttons: Array<{ text: string; onPress?: () => void; style?: 'cancel' | 'default' | 'destructive' }> = [
+      {
+        text: '🌐 Start In-App Walk Guidance',
+        onPress: () => void startInAppNavigation(location.name, location.coordinate),
+      },
+      {
+        text: nativeMapsLabel,
+        onPress: () => openNativeMapsDirectly(location.name, location.coordinate),
+      },
+    ];
+
+    if (canOrderAhead) {
+      buttons.unshift({
+        text: '🛍️ Order Ahead (In-App)',
+        onPress: () => void OrderAheadService.openOrderAhead(location, theme),
+      });
+    }
+
+    buttons.push({
+      text: 'Cancel',
+      style: 'cancel',
+    });
+
+    RNAlert.alert('Navigate to ' + location.name, 'Choose an option:', buttons);
   };
 
   const handleSelectPoi = async (poi: { placeId: string; name: string; coordinate: Coordinates }) => {
@@ -3414,7 +3491,21 @@ export default function MapScreen() {
       {locationError && !isDirectoryExpanded && (
         <View style={[styles.locationBanner, { top: safeTop }]}>
           <Ionicons name="locate-outline" size={16} color={theme.colors.background} />
-          <Text style={styles.locationBannerText}>{locationError}</Text>
+          <Text style={styles.locationBannerText} numberOfLines={2}>{locationError}</Text>
+          <TouchableOpacity
+            style={styles.locationBannerAction}
+            onPress={() => {
+              if (locationCanAskAgain) {
+                void syncDeviceLocation({ shouldRequest: true, focusOnUser: true, requireFresh: true });
+              } else {
+                void Linking.openSettings();
+              }
+            }}
+          >
+            <Text style={styles.locationBannerActionText}>
+              {locationCanAskAgain ? 'Enable' : 'Settings'}
+            </Text>
+          </TouchableOpacity>
         </View>
       )}
 
@@ -3456,6 +3547,7 @@ export default function MapScreen() {
           aircraft: profile.aircraft
         }}
         onMePress={() => router.push('/profile')}
+        onLocateMeRequest={() => void handleLocateMeRequest()}
         showLegend={false}
         selectedTerminalZone={selectedTerminalZone}
         selectedFloorLevel={selectedFloorLevel}
@@ -3516,6 +3608,7 @@ export default function MapScreen() {
         <View style={[styles.mapTopDock, { top: hubTop }]}>
           <TouchableOpacity
             style={styles.hubSummaryButton}
+            activeOpacity={0.86}
             onPress={() => {
               setIsAirportPanelExpanded((current) => {
                 if (!current) setIsDirectoryExpanded(false);
@@ -3523,6 +3616,9 @@ export default function MapScreen() {
               });
             }}
           >
+            {Platform.OS === 'ios' ? (
+              <BlurView intensity={65} tint={isDark ? 'dark' : 'light'} style={StyleSheet.absoluteFill} />
+            ) : null}
             <View style={styles.hubBadgeCodeWrap}>
               <Text style={styles.hubBadgeCode}>{activeAirportCode}</Text>
             </View>
@@ -3828,17 +3924,25 @@ export default function MapScreen() {
         >
           {!selectedLocation && (
             <TouchableOpacity
-              style={[styles.mapActionButton, { backgroundColor: '#5856D6' }]}
+              style={[styles.mapActionButton, styles.mapActionButtonGlass, { borderColor: 'rgba(129, 140, 248, 0.55)' }]}
+              activeOpacity={0.82}
               onPress={() => {
                 const label = encodeURIComponent(`${activeAirportCode} Airport`);
-                const url = `maps://?q=${label}&ll=${activeAirportCenter.latitude},${activeAirportCenter.longitude}`;
+                const url = Platform.OS === 'ios'
+                  ? `maps://?q=${label}&ll=${activeAirportCenter.latitude},${activeAirportCenter.longitude}`
+                  : `https://www.google.com/maps/search/?api=1&query=${label}`;
                 Linking.openURL(url).catch(() => {
                   RNAlert.alert('Error', 'Unable to open native Maps app.');
                 });
               }}
             >
-              <Ionicons name="map" size={16} color="#FFFFFF" />
-              <Text style={[styles.mapActionText, { color: '#FFFFFF' }]}>Apple Maps</Text>
+              {Platform.OS === 'ios' ? (
+                <BlurView intensity={60} tint={isDark ? 'dark' : 'light'} style={StyleSheet.absoluteFill} />
+              ) : null}
+              <Ionicons name="map" size={15} color="#A5B4FC" />
+              <Text style={[styles.mapActionText, { color: theme.colors.text }]}>
+                {Platform.OS === 'ios' ? 'Apple Maps' : 'Google Maps'}
+              </Text>
             </TouchableOpacity>
           )}
           {userLocation && !isMapboxActive ? (
@@ -3879,11 +3983,15 @@ export default function MapScreen() {
             </TouchableOpacity>
           )}
           <TouchableOpacity
-            style={[styles.mapActionButton, { backgroundColor: '#FF2D55' }]}
+            style={[styles.mapActionButton, styles.mapActionButtonGlass, { borderColor: 'rgba(255, 77, 109, 0.55)' }]}
+            activeOpacity={0.82}
             onPress={() => setIsFlightTrackerVisible(true)}
           >
-            <Ionicons name="airplane" size={16} color="#FFFFFF" style={{ transform: [{ rotate: '45deg' }] }} />
-            <Text style={[styles.mapActionText, { color: '#FFFFFF' }]}>Live Tracker</Text>
+            {Platform.OS === 'ios' ? (
+              <BlurView intensity={60} tint={isDark ? 'dark' : 'light'} style={StyleSheet.absoluteFill} />
+            ) : null}
+            <Ionicons name="airplane" size={15} color="#FF5C7A" style={{ transform: [{ rotate: '45deg' }] }} />
+            <Text style={[styles.mapActionText, { color: theme.colors.text }]}>Live Tracker</Text>
           </TouchableOpacity>
           {isDualScreenOpen && (
             <TouchableOpacity
@@ -3910,6 +4018,9 @@ export default function MapScreen() {
       )}
       {selectedLocation ? (
         <View style={[styles.selectedLocationCard, { bottom: tabBarHeight + 16 }]}>
+          {Platform.OS === 'ios' ? (
+            <BlurView intensity={75} tint={isDark ? 'dark' : 'light'} style={StyleSheet.absoluteFill} />
+          ) : null}
           {/* Header Row with Close button */}
           <View style={styles.selectedCardHeader}>
             <View style={styles.selectedCardTitleWrap}>
@@ -4012,6 +4123,16 @@ export default function MapScreen() {
               </>
             ) : (
               <>
+                {OrderAheadService.isOrderAheadEligible(selectedLocation) ? (
+                  <TouchableOpacity
+                    style={[styles.actionPrimaryButton, { backgroundColor: '#10B981' }]}
+                    onPress={() => void OrderAheadService.openOrderAhead(selectedLocation, theme)}
+                  >
+                    <Ionicons name="bag-handle" size={15} color="#FFFFFF" />
+                    <Text style={styles.actionPrimaryText} numberOfLines={1}>Order</Text>
+                  </TouchableOpacity>
+                ) : null}
+
                 <TouchableOpacity
                   style={[styles.actionPrimaryButton, { backgroundColor: theme.colors.accent }]}
                   onPress={() => {
@@ -4027,7 +4148,7 @@ export default function MapScreen() {
                   onPress={() => setIsPlaceIntelModalVisible(true)}
                 >
                   <Ionicons name="create-outline" size={16} color={theme.colors.text} />
-                  <Text style={styles.actionSecondaryText}>Crew Notes</Text>
+                  <Text style={styles.actionSecondaryText} numberOfLines={1}>Notes</Text>
                 </TouchableOpacity>
 
                 <TouchableOpacity
@@ -4369,7 +4490,10 @@ export default function MapScreen() {
           )}
 
           <View style={styles.floatingSearchInputBox}>
-            <Ionicons name="search" size={18} color={theme.colors.accent} />
+            {Platform.OS === 'ios' ? (
+              <BlurView intensity={65} tint={isDark ? 'dark' : 'light'} style={StyleSheet.absoluteFill} />
+            ) : null}
+            <Ionicons name="search" size={17} color={theme.colors.accent} />
             <TextInput
               value={searchInputVal}
               onChangeText={setSearchInputVal}
@@ -4627,21 +4751,22 @@ const createStyles = (theme: AppTheme, isDark: boolean) =>
     },
 
     hubSummaryButton: {
-      minHeight: 58,
-      borderRadius: 29,
+      minHeight: 50,
+      borderRadius: 25,
+      overflow: 'hidden',
       borderWidth: 1,
-      borderColor: theme.colors.border,
-      backgroundColor: isDark ? 'rgba(14, 14, 14, 0.8)' : 'rgba(255, 255, 255, 0.82)',
-      paddingHorizontal: 12,
-      paddingVertical: 8,
+      borderColor: isDark ? 'rgba(255, 255, 255, 0.2)' : 'rgba(255, 255, 255, 0.9)',
+      backgroundColor: isDark ? 'rgba(18, 20, 32, 0.58)' : 'rgba(255, 255, 255, 0.78)',
+      paddingHorizontal: 10,
+      paddingVertical: 6,
       flexDirection: 'row',
       alignItems: 'center',
       gap: 10,
-      shadowColor: theme.colors.overlay,
-      shadowOffset: { width: 0, height: 8 },
-      shadowOpacity: 0.16,
-      shadowRadius: 16,
-      elevation: 4,
+      shadowColor: '#000',
+      shadowOffset: { width: 0, height: 10 },
+      shadowOpacity: 0.24,
+      shadowRadius: 18,
+      elevation: 6,
     },
     mapQuickControls: {
       position: 'absolute',
@@ -4872,9 +4997,21 @@ const createStyles = (theme: AppTheme, isDark: boolean) =>
     },
     locationBannerText: {
       color: theme.colors.background,
-      fontSize: 13,
+      fontSize: 12.5,
       fontWeight: '700',
       flex: 1,
+    },
+    locationBannerAction: {
+      paddingHorizontal: 10,
+      paddingVertical: 6,
+      borderRadius: theme.roundness.full,
+      backgroundColor: 'rgba(0, 0, 0, 0.22)',
+      flexShrink: 0,
+    },
+    locationBannerActionText: {
+      color: theme.colors.background,
+      fontSize: 12,
+      fontWeight: '900',
     },
     poiLoadingBadge: {
       position: 'absolute',
@@ -6038,21 +6175,25 @@ const createStyles = (theme: AppTheme, isDark: boolean) =>
     },
     mapActionButton: {
       minWidth: 74,
-      height: 42,
-      paddingHorizontal: 12,
-      borderRadius: 21,
+      height: 40,
+      paddingHorizontal: 13,
+      borderRadius: 20,
+      overflow: 'hidden',
       backgroundColor: theme.colors.accent,
       flexDirection: 'row',
       justifyContent: 'center',
       alignItems: 'center',
       gap: 6,
       borderWidth: 1,
-      borderColor: theme.colors.surface,
-      shadowColor: theme.colors.overlay,
-      shadowOffset: { width: 0, height: 4 },
-      shadowOpacity: 0.18,
-      shadowRadius: 8,
+      borderColor: isDark ? 'rgba(255, 255, 255, 0.2)' : 'rgba(255, 255, 255, 0.85)',
+      shadowColor: '#000',
+      shadowOffset: { width: 0, height: 6 },
+      shadowOpacity: 0.24,
+      shadowRadius: 12,
       elevation: 6,
+    },
+    mapActionButtonGlass: {
+      backgroundColor: isDark ? 'rgba(18, 20, 32, 0.6)' : 'rgba(255, 255, 255, 0.82)',
     },
     mapActionButtonSecondary: {
       backgroundColor: theme.colors.primary,
@@ -6060,24 +6201,25 @@ const createStyles = (theme: AppTheme, isDark: boolean) =>
     mapActionText: {
       color: theme.colors.background,
       fontSize: 12,
-      fontWeight: '900',
+      fontWeight: '800',
     },
     selectedLocationCard: {
       position: 'absolute',
       left: theme.spacing.md,
       right: theme.spacing.md,
       zIndex: 111,
-      borderRadius: theme.roundness.lg,
+      overflow: 'hidden',
+      borderRadius: 24,
       borderWidth: 1,
-      borderColor: theme.colors.border,
-      backgroundColor: isDark ? 'rgba(14, 14, 14, 0.95)' : 'rgba(255, 255, 255, 0.97)',
+      borderColor: isDark ? 'rgba(255, 255, 255, 0.2)' : 'rgba(255, 255, 255, 0.9)',
+      backgroundColor: isDark ? 'rgba(18, 20, 32, 0.68)' : 'rgba(255, 255, 255, 0.86)',
       padding: 16,
       gap: 12,
-      shadowColor: theme.colors.overlay,
-      shadowOffset: { width: 0, height: 8 },
-      shadowOpacity: 0.16,
-      shadowRadius: 16,
-      elevation: 6,
+      shadowColor: '#000',
+      shadowOffset: { width: 0, height: 12 },
+      shadowOpacity: 0.28,
+      shadowRadius: 20,
+      elevation: 8,
     },
     selectedCardHeader: {
       flexDirection: 'row',
@@ -6364,19 +6506,20 @@ const createStyles = (theme: AppTheme, isDark: boolean) =>
     },
     floatingSearchInputBox: {
       flex: 1,
-      height: 48,
-      borderRadius: 24,
+      height: 46,
+      borderRadius: 23,
+      overflow: 'hidden',
       borderWidth: 1,
-      borderColor: theme.colors.border,
-      backgroundColor: isDark ? 'rgba(20, 20, 20, 0.9)' : 'rgba(255, 255, 255, 0.95)',
+      borderColor: isDark ? 'rgba(255, 255, 255, 0.2)' : 'rgba(255, 255, 255, 0.9)',
+      backgroundColor: isDark ? 'rgba(18, 20, 32, 0.62)' : 'rgba(255, 255, 255, 0.82)',
       flexDirection: 'row',
       alignItems: 'center',
-      paddingHorizontal: 16,
-      shadowColor: theme.colors.overlay,
-      shadowOffset: { width: 0, height: 6 },
-      shadowOpacity: 0.12,
-      shadowRadius: 10,
-      elevation: 4,
+      paddingHorizontal: 14,
+      shadowColor: '#000',
+      shadowOffset: { width: 0, height: 8 },
+      shadowOpacity: 0.22,
+      shadowRadius: 14,
+      elevation: 5,
     },
     floatingSearchInput: {
       flex: 1,

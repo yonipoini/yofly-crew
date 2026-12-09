@@ -11,6 +11,7 @@ import {
   getLocationSourceBadge,
   getLocationTypeLabel,
 } from '../utils/mapLocationPresentation';
+import { OrderAheadService } from '../services/OrderAheadService';
 
 interface LocationPreviewCardProps {
   location: CrewLocation;
@@ -337,10 +338,19 @@ export const LocationPreviewCard: React.FC<LocationPreviewCardProps> = ({
           </ScrollView>
 
           <View style={styles.actions}>
+            {OrderAheadService.isOrderAheadEligible(location) ? (
+              <TouchableOpacity
+                style={[styles.primaryAction, { backgroundColor: '#10B981', marginBottom: 8 }]}
+                onPress={() => void OrderAheadService.openOrderAhead(location, theme)}
+              >
+                <Ionicons name="bag-handle-outline" size={17} color="#FFFFFF" />
+                <Text style={[styles.primaryActionText, { color: '#FFFFFF' }]}>Order Ahead (In-App)</Text>
+              </TouchableOpacity>
+            ) : null}
             <View style={styles.mapActionRow}>
               <TouchableOpacity style={styles.primaryAction} onPress={() => void handleOpenAppleMaps()}>
                 <Ionicons name="navigate-outline" size={17} color={theme.colors.background} />
-                <Text style={styles.primaryActionText}>Apple Maps</Text>
+                <Text style={styles.primaryActionText}>{Platform.OS === 'ios' ? 'Apple Maps' : 'Maps'}</Text>
               </TouchableOpacity>
               <TouchableOpacity style={styles.googleAction} onPress={() => void handleOpenGoogleMaps()}>
                 <Ionicons name="map-outline" size={17} color={theme.colors.accent} />

@@ -6,6 +6,7 @@ import { AuthProvider, useAuth } from '../src/context/AuthContext';
 import { View } from 'react-native';
 import { useEffect, useState } from 'react';
 import { NotificationService } from '../src/services/NotificationService';
+import { PermissionsPromptModal } from '../src/components/PermissionsPromptModal';
 import { supabase } from '../src/lib/supabase';
 
 function OpsBootstrap() {
@@ -127,9 +128,12 @@ function RootNavigator() {
     return <View style={{ flex: 1, backgroundColor: theme.colors.background }} />;
   }
 
+  const isInMainTabs = segments[0] === '(tabs)';
+
   return (
     <>
       <OpsBootstrap />
+      {session && isInMainTabs ? <PermissionsPromptModal /> : null}
       <StatusBar style={isDark ? 'light' : 'dark'} />
       <Stack
         screenOptions={{

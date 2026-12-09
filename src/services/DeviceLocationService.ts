@@ -34,6 +34,17 @@ const getMockedCoordsIfRiley = async (): Promise<DeviceCoordinates | null> => {
 };
 
 export const DeviceLocationService = {
+  async getForegroundPermissionStatus() {
+    const [permission, servicesEnabled] = await Promise.all([
+      Location.getForegroundPermissionsAsync(),
+      Location.hasServicesEnabledAsync().catch(() => true),
+    ]);
+    return {
+      ...permission,
+      servicesEnabled,
+    };
+  },
+
   async requestForegroundPermission() {
     return Location.requestForegroundPermissionsAsync();
   },
@@ -53,19 +64,23 @@ export const DeviceLocationService = {
     }
   },
 
-  async getCurrentLocation(options?: { requireFresh?: boolean }): Promise<DeviceCoordinates | null> {
+  async getCurrentLocation(options?: { requireFresh?: boolean; promptIfNeeded?: boolean }): Promise<DeviceCoordinates | null> {
     const mock = await getMockedCoordsIfRiley();
     if (mock) {
       return mock;
     }
 
     try {
-      let { status } = await Location.getForegroundPermissionsAsync();
-      if (status !== 'granted') {
-        const req = await Location.requestForegroundPermissionsAsync();
-        status = req.status;
+      const servicesEnabled = await Location.hasServicesEnabledAsync().catch(() => true);
+      if (!servicesEnabled) {
+        return null;
       }
-      if (status !== 'granted') {
+
+      let permission = await Location.getForegroundPermissionsAsync();
+      if (permission.status !== 'granted' && options?.promptIfNeeded !== false && permission.canAskAgain) {
+        permission = await Location.requestForegroundPermissionsAsync();
+      }
+      if (permission.status !== 'granted') {
         return null;
       }
 
@@ -81,20 +96,27 @@ export const DeviceLocationService = {
         }
       }
 
-      // Fresh position with 6000ms safety window
-      const timeoutPromise = new Promise<null>((resolve) => setTimeout(() => resolve(null), 6000));
+      // Fresh position with 8000ms safety window + low-accuracy indoor fallback for airport terminals
+      const timeoutPromise = new Promise<null>((resolve) => setTimeout(() => resolve(null), 8000));
       const currentPromise = (async () => {
         try {
           const current = await Location.getCurrentPositionAsync({
             accuracy: Location.Accuracy.Balanced,
           });
           return normalizeCoordinates(current.coords);
-        } catch (e) {
+        } catch {
           try {
-            const fallback = await Location.getLastKnownPositionAsync();
-            return fallback?.coords ? normalizeCoordinates(fallback.coords) : null;
+            const coarse = await Location.getCurrentPositionAsync({
+              accuracy: Location.Accuracy.Lowest,
+            });
+            return normalizeCoordinates(coarse.coords);
           } catch {
-            return null;
+            try {
+              const fallback = await Location.getLastKnownPositionAsync();
+              return fallback?.coords ? normalizeCoordinates(fallback.coords) : null;
+            } catch {
+              return null;
+            }
           }
         }
       })();
@@ -120,8 +142,8 @@ export const DeviceLocationService = {
     return Location.watchPositionAsync(
       {
         accuracy: Location.Accuracy.Balanced,
-        distanceInterval: 25,
-        timeInterval: 15000,
+        distanceInterval: 15,
+        timeInterval: 10000,
       },
       (position) => {
         onChange(normalizeCoordinates(position.coords));

@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Animated,
+  AppState,
   Image,
   Modal,
   RefreshControl,
@@ -104,11 +105,12 @@ export default function HomeScreen() {
   const [userSelectedMode, setUserSelectedMode] = useState<string | null>(null);
 
   // Fast automatic detection of current airport based on device location
+  // Also re-checks when returning from iOS Settings after enabling GPS
   useEffect(() => {
     let isMounted = true;
-    const detectAirport = async () => {
+    const detectAirport = async (promptIfNeeded: boolean) => {
       try {
-        const coords = await DeviceLocationService.getCurrentLocation();
+        const coords = await DeviceLocationService.getCurrentLocation({ promptIfNeeded });
         if (!isMounted || !coords) return;
 
         const nearest = AirportSearchService.findNearestAirport(coords, 35);
@@ -125,9 +127,17 @@ export default function HomeScreen() {
       }
     };
 
-    void detectAirport();
+    void detectAirport(false);
+
+    const appStateSub = AppState.addEventListener('change', (nextState) => {
+      if (nextState === 'active') {
+        void detectAirport(false);
+      }
+    });
+
     return () => {
       isMounted = false;
+      appStateSub.remove();
     };
   }, []);
 

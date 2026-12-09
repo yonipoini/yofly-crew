@@ -8,6 +8,7 @@ import { Alert, AlertType } from '../types/alerts';
 import { getLocationMarkerColors, getLocationTypeLabel } from '../utils/mapLocationPresentation';
 import { clamp, getConnectorStyle, createStyles as createSharedStyles, AirportBlueprint } from './CrewMapShared';
 import { CrewAirportSvgMap } from './CrewAirportSvgMap';
+import { runtimeConfig } from '../config/runtime';
 
 const getAlertIcon = (type: string): keyof typeof Ionicons.glyphMap => {
   switch (type) {
@@ -74,6 +75,7 @@ export type CrewMapProps = {
     aircraft?: string;
   };
   onMePress?: () => void;
+  onLocateMeRequest?: () => void;
   showLegend?: boolean;
   activeBlueprintOverlay?: {
     image: any;
@@ -115,6 +117,7 @@ export function CrewMap({
   onLegendPress,
   userProfile,
   onMePress,
+  onLocateMeRequest,
   showLegend = true,
   activeBlueprintOverlay = null,
   selectedTerminalZone = 'ALL',
@@ -128,7 +131,7 @@ export function CrewMap({
   const markerRefs = useRef<Record<string, any>>({});
   const styles = useMemo(() => createStyles(theme, isDark), [theme, isDark]);
 
-  const useMapbox = process.env.EXPO_PUBLIC_USE_MAPBOX === 'true';
+  const useMapbox = runtimeConfig.mapboxEnabled;
 
   if (useMapbox) {
     const { CrewMapboxView } = require('./CrewMapboxView');
@@ -151,6 +154,7 @@ export function CrewMap({
           onMapPress={onMapPress}
           userProfile={userProfile}
           onMePress={onMePress}
+          onLocateMeRequest={onLocateMeRequest}
           navigationRouteGeometry={navigationRouteGeometry}
           selectedFloorLevel={selectedFloorLevel}
           tempAlertCoordinate={tempAlertCoordinate}

@@ -18,6 +18,7 @@ import {
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { AppTheme } from '../theme/theme';
+import { OrderAheadService } from '../services/OrderAheadService';
 
 const { height: SCREEN_HEIGHT } = Dimensions.get('window');
 
@@ -698,6 +699,20 @@ export function MapDirectorySheet({
 
               {selectedDirectoryEntry.location && selectedDirectoryEntry.location.coordinate && (
                 <View style={styles.directoryDetailActions}>
+                  {OrderAheadService.isOrderAheadEligible(selectedDirectoryEntry.location) ? (
+                    <TouchableOpacity
+                      style={[styles.engageButton, styles.orderAheadButton]}
+                      onPress={() => {
+                        if (selectedDirectoryEntry.location) {
+                          void OrderAheadService.openOrderAhead(selectedDirectoryEntry.location, theme);
+                        }
+                      }}
+                    >
+                      <Ionicons name="bag-handle" size={13} color="#FFFFFF" />
+                      <Text style={styles.engageButtonText}>Order Ahead</Text>
+                    </TouchableOpacity>
+                  ) : null}
+
                   <TouchableOpacity
                     style={styles.engageButton}
                     onPress={async () => {
@@ -724,7 +739,9 @@ export function MapDirectorySheet({
                     }}
                   >
                     <Ionicons name="navigate" size={13} color="#FFFFFF" />
-                    <Text style={styles.engageButtonText}>Open Native Maps</Text>
+                    <Text style={styles.engageButtonText}>
+                      {Platform.OS === 'ios' ? 'Apple Maps' : 'Google Maps'}
+                    </Text>
                   </TouchableOpacity>
                 </View>
               )}
@@ -1120,7 +1137,10 @@ const createStyles = (theme: AppTheme) =>
       borderTopWidth: StyleSheet.hairlineWidth,
       borderColor: theme.colors.border,
       paddingTop: 12,
-      alignItems: 'flex-start',
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      alignItems: 'center',
+      gap: 8,
     },
     engageButton: {
       flexDirection: 'row',
@@ -1130,6 +1150,9 @@ const createStyles = (theme: AppTheme) =>
       paddingVertical: 8,
       borderRadius: theme.roundness.md,
       gap: 6,
+    },
+    orderAheadButton: {
+      backgroundColor: '#10B981',
     },
     engageButtonText: {
       color: '#FFFFFF',

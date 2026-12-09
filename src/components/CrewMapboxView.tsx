@@ -1,14 +1,18 @@
 import React, { useMemo, useEffect, useRef } from 'react';
-import { StyleSheet, View, TouchableOpacity, Text } from 'react-native';
+import { Platform, StyleSheet, View, TouchableOpacity, Text } from 'react-native';
 import Mapbox from '@rnmapbox/maps';
+import { BlurView } from 'expo-blur';
 import { Ionicons } from '@expo/vector-icons';
 import { AppTheme } from '../theme/theme';
 import { CrewLocation, Coordinates, LocationType } from '../types/locations';
 import { Alert } from '../types/alerts';
+import { runtimeConfig } from '../config/runtime';
 
-// Set Mapbox access token dynamically from environment
-const mapboxToken = process.env.EXPO_PUBLIC_MAPBOX_ACCESS_TOKEN || '';
-Mapbox.setAccessToken(mapboxToken);
+// Set Mapbox access token dynamically from validated environment config
+const mapboxToken = runtimeConfig.mapboxAccessToken;
+if (runtimeConfig.isMapboxTokenValid) {
+  Mapbox.setAccessToken(mapboxToken);
+}
 
 const getAlertIcon = (type: string): keyof typeof Ionicons.glyphMap => {
   switch (type) {
@@ -51,6 +55,7 @@ interface CrewMapboxViewProps {
     aircraft?: string;
   };
   onMePress?: () => void;
+  onLocateMeRequest?: () => void;
   navigationRouteGeometry?: [number, number][] | null;
   selectedFloorLevel?: string;
   tempAlertCoordinate?: Coordinates | null;
@@ -75,6 +80,7 @@ export function CrewMapboxView({
   onMapPress,
   userProfile,
   onMePress,
+  onLocateMeRequest,
   navigationRouteGeometry,
   selectedFloorLevel,
   tempAlertCoordinate = null,
@@ -164,7 +170,10 @@ export function CrewMapboxView({
         animationDuration: 0, // Disabled transition animation for instant response
       });
       currentZoomRef.current = 16.5;
+      return;
     }
+
+    onLocateMeRequest?.();
   };
 
   const handleRecenter = () => {
@@ -569,6 +578,8 @@ export function CrewMapboxView({
         styleURL="mapbox://styles/mapbox/standard"
         logoEnabled={false}
         attributionEnabled={false}
+        scaleBarEnabled={false}
+        compassEnabled={false}
         onPress={handleMapPress}
         onLongPress={handleMapLongPress}
         onCameraChanged={(state) => {
@@ -730,8 +741,11 @@ export function CrewMapboxView({
         })}
       </Mapbox.MapView>
 
-      {/* Floating Zoom Controls */}
+      {/* Floating Liquid Glass Zoom Controls */}
       <View style={styles.zoomControls}>
+        {Platform.OS === 'ios' ? (
+          <BlurView intensity={65} tint={isDark ? 'dark' : 'light'} style={StyleSheet.absoluteFill} />
+        ) : null}
         <TouchableOpacity style={styles.zoomButton} onPress={handleZoomIn}>
           <Ionicons name="add" size={20} color={theme.colors.text} />
         </TouchableOpacity>
@@ -741,16 +755,20 @@ export function CrewMapboxView({
         </TouchableOpacity>
       </View>
 
-      {/* Floating Camera Actions Controls */}
+      {/* Floating Liquid Glass Camera Action Controls */}
       <View style={styles.actionControls}>
-        {userLocation && (
-          <TouchableOpacity style={styles.actionButton} onPress={handleLocateMe}>
-            <Ionicons name="navigate" size={16} color="#FFFFFF" />
-            <Text style={styles.actionButtonText}>Me</Text>
-          </TouchableOpacity>
-        )}
-        <TouchableOpacity style={[styles.actionButton, styles.actionButtonSecondary]} onPress={handleRecenter}>
-          <Ionicons name="airplane-outline" size={16} color="#FFFFFF" />
+        <TouchableOpacity style={styles.actionButton} onPress={handleLocateMe} activeOpacity={0.82}>
+          {Platform.OS === 'ios' ? (
+            <BlurView intensity={58} tint={isDark ? 'dark' : 'light'} style={StyleSheet.absoluteFill} />
+          ) : null}
+          <Ionicons name="navigate" size={14} color={theme.colors.accent} />
+          <Text style={styles.actionButtonText}>Me</Text>
+        </TouchableOpacity>
+        <TouchableOpacity style={[styles.actionButton, styles.actionButtonSecondary]} onPress={handleRecenter} activeOpacity={0.82}>
+          {Platform.OS === 'ios' ? (
+            <BlurView intensity={58} tint={isDark ? 'dark' : 'light'} style={StyleSheet.absoluteFill} />
+          ) : null}
+          <Ionicons name="airplane-outline" size={14} color={theme.colors.primary} />
           <Text style={styles.actionButtonText}>{activeAirportCode}</Text>
         </TouchableOpacity>
       </View>
@@ -896,58 +914,62 @@ const createStyles = (theme: AppTheme, isDark: boolean) =>
       position: 'absolute',
       left: 16,
       top: '40%',
-      backgroundColor: isDark ? 'rgba(10, 18, 28, 0.86)' : 'rgba(255, 255, 255, 0.9)',
-      borderRadius: theme.roundness.md,
+      overflow: 'hidden',
+      backgroundColor: isDark ? 'rgba(18, 20, 32, 0.56)' : 'rgba(255, 255, 255, 0.78)',
+      borderRadius: 20,
       borderWidth: 1,
-      borderColor: theme.colors.border,
+      borderColor: isDark ? 'rgba(255, 255, 255, 0.2)' : 'rgba(255, 255, 255, 0.9)',
       alignItems: 'center',
       justifyContent: 'center',
       zIndex: 1000,
-      shadowColor: theme.colors.overlay,
-      shadowOffset: { width: 0, height: 4 },
-      shadowOpacity: 0.16,
-      shadowRadius: 8,
-      elevation: 5,
+      shadowColor: '#000',
+      shadowOffset: { width: 0, height: 8 },
+      shadowOpacity: 0.25,
+      shadowRadius: 14,
+      elevation: 6,
     },
     zoomButton: {
-      width: 38,
-      height: 38,
+      width: 40,
+      height: 40,
       alignItems: 'center',
       justifyContent: 'center',
     },
     zoomDivider: {
-      width: '70%',
-      height: 1,
-      backgroundColor: theme.colors.border,
+      width: '62%',
+      height: StyleSheet.hairlineWidth,
+      backgroundColor: isDark ? 'rgba(255, 255, 255, 0.18)' : 'rgba(0, 0, 0, 0.12)',
     },
     actionControls: {
       position: 'absolute',
       left: 16,
       top: '54%',
-      gap: 12,
+      gap: 10,
       zIndex: 1000,
       alignItems: 'flex-start',
     },
     actionButton: {
       flexDirection: 'row',
       alignItems: 'center',
-      paddingHorizontal: 12,
-      paddingVertical: 8,
-      borderRadius: 18,
-      backgroundColor: theme.colors.accent,
+      overflow: 'hidden',
+      paddingHorizontal: 13,
+      paddingVertical: 9,
+      borderRadius: 20,
+      backgroundColor: isDark ? 'rgba(18, 24, 34, 0.62)' : 'rgba(255, 255, 255, 0.82)',
+      borderWidth: 1,
+      borderColor: isDark ? 'rgba(114, 221, 225, 0.42)' : 'rgba(47, 175, 192, 0.35)',
       gap: 6,
-      shadowColor: theme.colors.overlay,
-      shadowOffset: { width: 0, height: 4 },
-      shadowOpacity: 0.2,
-      shadowRadius: 8,
+      shadowColor: '#000',
+      shadowOffset: { width: 0, height: 6 },
+      shadowOpacity: 0.24,
+      shadowRadius: 12,
       elevation: 5,
     },
     actionButtonSecondary: {
-      backgroundColor: theme.colors.primary,
+      borderColor: isDark ? 'rgba(217, 107, 232, 0.44)' : 'rgba(201, 87, 216, 0.35)',
     },
     actionButtonText: {
-      color: '#FFFFFF',
-      fontSize: 12,
+      color: theme.colors.text,
+      fontSize: 12.5,
       fontWeight: '800',
     },
   });

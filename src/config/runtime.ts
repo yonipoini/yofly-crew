@@ -5,9 +5,19 @@ const normalizePositiveNumber = (value: string | undefined, fallback: number) =>
   return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
 };
 
+const mapboxAccessToken = normalize(process.env.EXPO_PUBLIC_MAPBOX_ACCESS_TOKEN);
+const isMapboxTokenValid =
+  mapboxAccessToken.startsWith('pk.') &&
+  mapboxAccessToken.length > 20 &&
+  !mapboxAccessToken.includes('YOUR_MAPBOX');
+const useMapboxRequested = normalizeFlag(process.env.EXPO_PUBLIC_USE_MAPBOX);
+
 export const runtimeConfig = {
   defaultAirportCode: normalize(process.env.EXPO_PUBLIC_DEFAULT_AIRPORT_CODE) || 'JFK',
   defaultAirportIcao: normalize(process.env.EXPO_PUBLIC_DEFAULT_AIRPORT_ICAO) || 'KJFK',
+  mapboxAccessToken,
+  isMapboxTokenValid,
+  mapboxEnabled: useMapboxRequested && isMapboxTokenValid,
   googleMapsApiKey: normalize(process.env.EXPO_PUBLIC_GOOGLE_MAPS_API_KEY),
   googleMapsIosApiKey: normalize(process.env.EXPO_PUBLIC_GOOGLE_MAPS_IOS_API_KEY),
   googlePlacesEnabled: normalizeFlag(process.env.EXPO_PUBLIC_GOOGLE_PLACES_ENABLED),

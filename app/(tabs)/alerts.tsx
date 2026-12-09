@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { FlatList, ScrollView, StyleSheet, Text, TouchableOpacity, View, Alert as RNAlert } from 'react-native';
+import { FlatList, Platform, ScrollView, StyleSheet, Text, TouchableOpacity, View, Alert as RNAlert } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { BlurView } from 'expo-blur';
 import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect } from 'expo-router';
 import { useBottomTabBarHeight } from '@react-navigation/bottom-tabs';
@@ -49,9 +50,9 @@ function OpsFeedCardRow({ item, theme }: { item: OpsFeedCard; theme: AppTheme })
 }
 
 export default function IntelScreen() {
-  const { theme } = useTheme();
+  const { theme, isDark } = useTheme();
   const { profile } = useProfile();
-  const styles = useMemo(() => createStyles(theme), [theme]);
+  const styles = useMemo(() => createStyles(theme, isDark), [theme, isDark]);
   const tabBarHeight = useBottomTabBarHeight();
   const [intelFeed, setIntelFeed] = useState<Alert[]>([]);
   const [filter, setFilter] = useState('ALL');
@@ -201,98 +202,103 @@ export default function IntelScreen() {
     }
   };
 
-  return (
-    <SafeAreaView style={styles.container}>
-      <View style={styles.heroShell}>
-        <View style={styles.header}>
-          <Text style={styles.headerTitle}>Crew Intel</Text>
-          <Text style={styles.locationSub}>
-            Live ops view • {activeAirportCode} • {activeAirportName}
-          </Text>
-        </View>
-
-        {airportStatus && (
-          <View style={styles.statusBanner}>
-            <View style={styles.statusItem}>
-              <Ionicons name="airplane" size={18} color={airportStatus.faaDelay ? theme.colors.error : theme.colors.success} />
-              <View>
-                <Text style={styles.statusLabel}>FAA Status</Text>
-                <Text style={[styles.statusValue, { color: airportStatus.faaDelay ? theme.colors.error : theme.colors.success }]}>
-                  {airportStatus.faaDelay ? 'Delayed' : 'Normal'}
-                </Text>
-              </View>
-            </View>
-            <View style={styles.statusDivider} />
-            <View style={styles.statusItem}>
-              <Ionicons
-                name="body"
-                size={18}
-                color={
-                  airportStatus.tsaWaitTimeMins == null
-                    ? theme.colors.textMuted
-                    : airportStatus.tsaWaitTimeMins > 20
-                      ? theme.colors.error
-                      : theme.colors.success
-                }
-              />
-              <View>
-                <Text style={styles.statusLabel}>TSA Wait</Text>
-                <Text
-                  style={[
-                    styles.statusValue,
-                    {
-                      color:
-                        airportStatus.tsaWaitTimeMins == null
-                          ? theme.colors.textMuted
-                          : airportStatus.tsaWaitTimeMins > 20
-                            ? theme.colors.error
-                            : theme.colors.success,
-                    },
-                  ]}
-                >
-                  {airportStatus.tsaWaitTimeMins == null ? 'Unavailable' : `${airportStatus.tsaWaitTimeMins} mins`}
-                </Text>
-              </View>
-            </View>
-          </View>
-        )}
-
-        <View style={styles.summaryRow}>
-          {intelSummaryCards.map((item) => (
-            <View key={item.label} style={[styles.summaryCard, { borderColor: `${item.tone}30` }]}>
-              <Text style={styles.summaryLabel}>{item.label}</Text>
-              <Text style={[styles.summaryValue, { color: item.tone }]}>{item.value}</Text>
-              <Text style={styles.summaryDetail} numberOfLines={2}>
-                {item.detail}
+  const renderOverviewCards = () => (
+    <View style={styles.overviewWrap}>
+      {airportStatus ? (
+        <View style={styles.statusBanner}>
+          <View style={styles.statusItem}>
+            <Ionicons name="airplane" size={16} color={airportStatus.faaDelay ? theme.colors.error : theme.colors.success} />
+            <View>
+              <Text style={styles.statusLabel}>FAA Status</Text>
+              <Text style={[styles.statusValue, { color: airportStatus.faaDelay ? theme.colors.error : theme.colors.success }]}>
+                {airportStatus.faaDelay ? 'Delayed' : 'Normal'}
               </Text>
             </View>
-          ))}
+          </View>
+          <View style={styles.statusDivider} />
+          <View style={styles.statusItem}>
+            <Ionicons
+              name="body"
+              size={16}
+              color={
+                airportStatus.tsaWaitTimeMins == null
+                  ? theme.colors.textMuted
+                  : airportStatus.tsaWaitTimeMins > 20
+                    ? theme.colors.error
+                    : theme.colors.success
+              }
+            />
+            <View>
+              <Text style={styles.statusLabel}>TSA Wait</Text>
+              <Text
+                style={[
+                  styles.statusValue,
+                  {
+                    color:
+                      airportStatus.tsaWaitTimeMins == null
+                        ? theme.colors.textMuted
+                        : airportStatus.tsaWaitTimeMins > 20
+                          ? theme.colors.error
+                          : theme.colors.success,
+                  },
+                ]}
+              >
+                {airportStatus.tsaWaitTimeMins == null ? 'Unavailable' : `${airportStatus.tsaWaitTimeMins} mins`}
+              </Text>
+            </View>
+          </View>
         </View>
-      </View>
+      ) : null}
 
-      {!profile.verifiedCrew && (
-        <CrewLockBanner message="Sharing new crew intel is locked until your crew verification is complete." />
-      )}
-
-      <View style={styles.viewSwitchContainer}>
-        {[
-          { key: 'ops' as const, label: 'Ops feeds' },
-          { key: 'crew' as const, label: 'Crew reports' },
-        ].map((item) => (
-          <TouchableOpacity
-            key={item.key}
-            style={[styles.viewSwitchButton, activeView === item.key && styles.viewSwitchButtonActive]}
-            onPress={() => setActiveView(item.key)}
-          >
-            <Text style={[styles.viewSwitchText, activeView === item.key && styles.viewSwitchTextActive]}>
-              {item.label}
+      <View style={styles.summaryRow}>
+        {intelSummaryCards.map((item) => (
+          <View key={item.label} style={[styles.summaryCard, { borderColor: `${item.tone}38` }]}>
+            <Text style={styles.summaryLabel}>{item.label}</Text>
+            <Text style={[styles.summaryValue, { color: item.tone }]}>{item.value}</Text>
+            <Text style={styles.summaryDetail} numberOfLines={2}>
+              {item.detail}
             </Text>
-          </TouchableOpacity>
+          </View>
         ))}
       </View>
+    </View>
+  );
 
-      {activeView === 'crew' && (
-        <View style={styles.filtersContainer}>
+  return (
+    <SafeAreaView style={styles.container} edges={['top']}>
+      {/* Slim Liquid Glass Top Bar */}
+      <View style={styles.topBar}>
+        {Platform.OS === 'ios' ? (
+          <BlurView intensity={60} tint={isDark ? 'dark' : 'light'} style={StyleSheet.absoluteFill} />
+        ) : null}
+        <View style={styles.topBarRow}>
+          <View style={styles.titleCluster}>
+            <Text style={styles.headerTitle}>Intel</Text>
+            <View style={styles.hubChip}>
+              <Ionicons name="airplane" size={11} color={theme.colors.accent} />
+              <Text style={styles.hubChipText}>{activeAirportCode}</Text>
+            </View>
+          </View>
+
+          <View style={styles.segmentedToggle}>
+            {[
+              { key: 'ops' as const, label: 'Ops' },
+              { key: 'crew' as const, label: 'Reports' },
+            ].map((item) => (
+              <TouchableOpacity
+                key={item.key}
+                style={[styles.segmentedBtn, activeView === item.key && styles.segmentedBtnActive]}
+                onPress={() => setActiveView(item.key)}
+              >
+                <Text style={[styles.segmentedText, activeView === item.key && styles.segmentedTextActive]}>
+                  {item.label}
+                </Text>
+              </TouchableOpacity>
+            ))}
+          </View>
+        </View>
+
+        {activeView === 'crew' ? (
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.filtersScroll}>
             {CREW_INTEL_FILTERS.map((cat) => (
               <TouchableOpacity
@@ -302,18 +308,23 @@ export default function IntelScreen() {
               >
                 <Ionicons
                   name={cat.icon}
-                  size={18}
+                  size={14}
                   color={filter === cat.type ? theme.colors.background : theme.colors.textMuted}
                 />
                 <Text style={[styles.filterText, filter === cat.type && styles.filterTextActive]}>{cat.label}</Text>
               </TouchableOpacity>
             ))}
           </ScrollView>
-        </View>
+        ) : null}
+      </View>
+
+      {!profile.verifiedCrew && (
+        <CrewLockBanner message="Sharing new crew intel is locked until your crew verification is complete." />
       )}
 
       {activeView === 'ops' ? (
         <ScrollView contentContainerStyle={[styles.listContent, { paddingBottom: tabBarHeight + 88 }]}>
+          {renderOverviewCards()}
           {opsFeedCards.length > 0 ? (
             opsFeedCards.map((item) => <OpsFeedCardRow key={item.id} item={item} theme={theme} />)
           ) : (
@@ -328,6 +339,7 @@ export default function IntelScreen() {
           data={filteredIntel}
           keyExtractor={(item) => item.id}
           renderItem={({ item }) => <AlertCard alert={item} />}
+          ListHeaderComponent={renderOverviewCards}
           contentContainerStyle={[styles.listContent, { paddingBottom: tabBarHeight + 88 }]}
           ListEmptyComponent={
             <View style={styles.emptyState}>
@@ -358,49 +370,92 @@ export default function IntelScreen() {
   );
 }
 
-const createStyles = (theme: AppTheme) =>
+const createStyles = (theme: AppTheme, isDark = true) =>
   StyleSheet.create({
     container: {
       flex: 1,
       backgroundColor: theme.colors.background,
     },
-    heroShell: {
-      marginHorizontal: theme.spacing.md,
-      marginTop: theme.spacing.sm,
-      marginBottom: theme.spacing.sm,
-      backgroundColor: theme.colors.surface,
-      borderRadius: 24,
-      borderWidth: 1,
-      borderColor: theme.colors.border,
-      padding: theme.spacing.md,
-      gap: 12,
-      shadowColor: theme.colors.overlay,
-      shadowOffset: { width: 0, height: 10 },
-      shadowOpacity: 0.08,
-      shadowRadius: 20,
-      elevation: 2,
+    topBar: {
+      overflow: 'hidden',
+      paddingTop: 4,
+      paddingBottom: 10,
+      backgroundColor: isDark ? 'rgba(14, 15, 24, 0.72)' : 'rgba(255, 255, 255, 0.84)',
+      borderBottomWidth: StyleSheet.hairlineWidth,
+      borderBottomColor: isDark ? 'rgba(255, 255, 255, 0.14)' : 'rgba(0, 0, 0, 0.08)',
+      gap: 9,
     },
-    header: {
-      paddingTop: 2,
+    topBarRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      paddingHorizontal: theme.spacing.md,
+      gap: 10,
+    },
+    titleCluster: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 8,
     },
     headerTitle: {
       color: theme.colors.text,
-      fontSize: 26,
+      fontSize: 22,
+      lineHeight: 28,
       fontWeight: '900',
     },
-    locationSub: {
+    hubChip: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 4,
+      paddingHorizontal: 8,
+      paddingVertical: 4,
+      borderRadius: theme.roundness.full,
+      backgroundColor: isDark ? 'rgba(114, 221, 225, 0.14)' : 'rgba(47, 175, 192, 0.12)',
+      borderWidth: 1,
+      borderColor: isDark ? 'rgba(114, 221, 225, 0.3)' : 'rgba(47, 175, 192, 0.25)',
+    },
+    hubChipText: {
       color: theme.colors.accent,
-      fontSize: 14,
-      opacity: 0.8,
+      fontSize: 11,
+      fontWeight: '900',
+    },
+    segmentedToggle: {
+      flexDirection: 'row',
+      padding: 3,
+      borderRadius: theme.roundness.full,
+      backgroundColor: isDark ? 'rgba(255, 255, 255, 0.08)' : 'rgba(0, 0, 0, 0.05)',
+      borderWidth: 1,
+      borderColor: isDark ? 'rgba(255, 255, 255, 0.14)' : 'rgba(0, 0, 0, 0.08)',
+      gap: 2,
+    },
+    segmentedBtn: {
+      paddingHorizontal: 12,
+      paddingVertical: 6,
+      borderRadius: theme.roundness.full,
+    },
+    segmentedBtnActive: {
+      backgroundColor: theme.colors.accent,
+    },
+    segmentedText: {
+      color: theme.colors.textMuted,
+      fontSize: 12,
+      fontWeight: '800',
+    },
+    segmentedTextActive: {
+      color: theme.colors.background,
+    },
+    overviewWrap: {
+      gap: 10,
+      marginBottom: 12,
     },
     statusBanner: {
       flexDirection: 'row',
-      backgroundColor: theme.colors.cardSoft,
+      backgroundColor: isDark ? 'rgba(26, 25, 38, 0.72)' : 'rgba(255, 255, 255, 0.86)',
       paddingHorizontal: 14,
-      paddingVertical: 12,
-      borderRadius: theme.roundness.md,
+      paddingVertical: 10,
+      borderRadius: 16,
       borderWidth: 1,
-      borderColor: theme.colors.border,
+      borderColor: isDark ? 'rgba(255, 255, 255, 0.15)' : 'rgba(0, 0, 0, 0.08)',
       justifyContent: 'space-around',
       alignItems: 'center',
     },

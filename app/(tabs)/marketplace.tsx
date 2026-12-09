@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Alert, FlatList, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { Alert, FlatList, Platform, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { BlurView } from 'expo-blur';
 import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { useBottomTabBarHeight } from '@react-navigation/bottom-tabs';
@@ -75,10 +76,10 @@ const getListingCoordinate = (listing: Listing) => {
 };
 
 export default function MarketplaceScreen() {
-  const { theme } = useTheme();
+  const { theme, isDark } = useTheme();
   const { user } = useAuth();
   const { profile } = useProfile();
-  const styles = useMemo(() => createStyles(theme), [theme]);
+  const styles = useMemo(() => createStyles(theme, isDark), [theme, isDark]);
   const tabBarHeight = useBottomTabBarHeight();
   const [listings, setListings] = useState<Listing[]>([]);
   const [selectedAirport, setSelectedAirport] = useState('ANY');
@@ -513,38 +514,59 @@ export default function MarketplaceScreen() {
     selectedAirport === 'ANY' ? 'Near your crew network' : `${selectedAirport} · within ${radiusMiles} mi`;
 
   return (
-    <SafeAreaView style={styles.container}>
-      <View style={styles.heroShell}>
+    <SafeAreaView style={styles.container} edges={['top']}>
+      <View style={styles.topBar}>
+        {Platform.OS === 'ios' ? (
+          <BlurView intensity={60} tint={isDark ? 'dark' : 'light'} style={StyleSheet.absoluteFill} />
+        ) : null}
         <View style={styles.header}>
-          <View style={styles.headerCopy}>
-            <Text
-              style={styles.headerTitle}
-              numberOfLines={1}
-              adjustsFontSizeToFit
-              minimumFontScale={0.72}
+          <Text style={styles.headerTitle} numberOfLines={1}>
+            Marketplace
+          </Text>
+          <View style={styles.headerActions}>
+            {canBrowseMarketplace && viewMode === 'BROWSE' ? (
+              <View style={styles.layoutToggle}>
+                <TouchableOpacity
+                  style={[styles.layoutToggleBtn, browseLayoutMode === 'LIST' && styles.layoutToggleBtnActive]}
+                  onPress={() => setBrowseLayoutMode('LIST')}
+                  accessibilityLabel="List view"
+                >
+                  <Ionicons
+                    name="list"
+                    size={16}
+                    color={browseLayoutMode === 'LIST' ? theme.colors.background : theme.colors.textMuted}
+                  />
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={[styles.layoutToggleBtn, browseLayoutMode === 'MAP' && styles.layoutToggleBtnActive]}
+                  onPress={() => setBrowseLayoutMode('MAP')}
+                  accessibilityLabel="Map view"
+                >
+                  <Ionicons
+                    name="map-outline"
+                    size={15}
+                    color={browseLayoutMode === 'MAP' ? theme.colors.background : theme.colors.textMuted}
+                  />
+                </TouchableOpacity>
+              </View>
+            ) : null}
+            <TouchableOpacity
+              style={[styles.listBtn, !canPostMarketplace && styles.listBtnDisabled]}
+              disabled={!canPostMarketplace}
+              onPress={() => router.push('/create-listing')}
             >
-              Marketplace
-            </Text>
-            <Text style={styles.headerSub}>
-              {viewMode === 'MINE' ? 'Manage your live crew inventory' : 'Find your home base'}
-            </Text>
+              <Ionicons name="add" size={16} color={theme.colors.background} />
+              <Text style={styles.listBtnText} numberOfLines={1}>List</Text>
+            </TouchableOpacity>
           </View>
-          <TouchableOpacity
-            style={[styles.listBtn, !canPostMarketplace && styles.listBtnDisabled]}
-            disabled={!canPostMarketplace}
-            onPress={() => router.push('/create-listing')}
-          >
-            <Ionicons name="add" size={18} color={theme.colors.background} />
-            <Text style={styles.listBtnText} numberOfLines={1}>List Space</Text>
-          </TouchableOpacity>
         </View>
 
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.marketNavRow}>
           {[
-            { id: 'SELL' as const, label: 'Sell' },
             { id: 'FOR_YOU' as const, label: 'For You' },
             { id: 'LOCAL' as const, label: 'Local' },
             { id: 'CATEGORIES' as const, label: 'Categories' },
+            { id: 'SELL' as const, label: 'My Listings' },
           ].map((tab) => {
             const active = activeFeedTab === tab.id;
 
@@ -570,7 +592,7 @@ export default function MarketplaceScreen() {
         <CrewLockBanner message={lockedBannerMessage} />
       ) : null}
 
-      {canBrowseMarketplace && viewMode === 'BROWSE' ? (
+      {canBrowseMarketplace && viewMode === 'BROWSE' && browseLayoutMode === 'MAP' ? (
         <MarketplaceFilters
           selectedAirport={selectedAirport}
           selectedCategory={selectedCategory}
@@ -711,11 +733,26 @@ export default function MarketplaceScreen() {
           renderItem={renderBrowseListing}
           contentContainerStyle={[styles.gridContent, { paddingBottom: tabBarHeight + 24 }]}
           ListHeaderComponent={
-            <View style={styles.picksHeader}>
-              <Text style={styles.picksTitle} numberOfLines={1}>Today's picks</Text>
-              <View style={styles.picksLocation}>
-                <Ionicons name="location" size={18} color={theme.colors.primary} />
-                <Text style={styles.picksLocationText} numberOfLines={1}>{browseLocationLabel}</Text>
+            <View style={styles.browseListHeader}>
+              <MarketplaceFilters
+                selectedAirport={selectedAirport}
+                selectedCategory={selectedCategory}
+                localOnly={localOnly}
+                browseLayoutMode={browseLayoutMode}
+                radiusMiles={radiusMiles}
+                compactHorizontalPadding
+                onSelectAirport={setSelectedAirport}
+                onSelectCategory={setSelectedCategory}
+                onToggleLocalOnly={() => setLocalOnly((current) => !current)}
+                onSelectBrowseLayoutMode={setBrowseLayoutMode}
+                onSelectRadiusMiles={setRadiusMiles}
+              />
+              <View style={styles.picksHeader}>
+                <Text style={styles.picksTitle} numberOfLines={1}>Today's picks</Text>
+                <View style={styles.picksLocation}>
+                  <Ionicons name="location" size={14} color={theme.colors.primary} />
+                  <Text style={styles.picksLocationText} numberOfLines={1}>{browseLocationLabel}</Text>
+                </View>
               </View>
             </View>
           }
@@ -738,59 +775,70 @@ export default function MarketplaceScreen() {
   );
 }
 
-const createStyles = (theme: AppTheme) =>
+const createStyles = (theme: AppTheme, isDark: boolean) =>
   StyleSheet.create({
     container: {
       flex: 1,
       backgroundColor: theme.colors.background,
     },
-    heroShell: {
-      marginHorizontal: theme.spacing.md,
-      marginTop: theme.spacing.sm,
-      marginBottom: theme.spacing.sm,
-      padding: 14,
-      borderRadius: 22,
-      borderWidth: 1,
-      borderColor: theme.colors.border,
-      backgroundColor: theme.colors.surface,
-      gap: 12,
-      shadowColor: theme.colors.overlay,
-      shadowOffset: { width: 0, height: 10 },
-      shadowOpacity: 0.08,
-      shadowRadius: 20,
-      elevation: 2,
+    topBar: {
+      overflow: 'hidden',
+      paddingHorizontal: theme.spacing.md,
+      paddingTop: 4,
+      paddingBottom: 10,
+      borderBottomWidth: StyleSheet.hairlineWidth,
+      borderBottomColor: isDark ? 'rgba(255, 255, 255, 0.14)' : 'rgba(0, 0, 0, 0.08)',
+      backgroundColor: isDark ? 'rgba(14, 15, 24, 0.72)' : 'rgba(255, 255, 255, 0.84)',
+      gap: 8,
     },
     header: {
       flexDirection: 'row',
       justifyContent: 'space-between',
       alignItems: 'center',
-      gap: 12,
+      gap: 10,
     },
-    headerCopy: {
-      flex: 1,
+    headerActions: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 8,
+    },
+    layoutToggle: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      height: 36,
+      padding: 3,
+      borderRadius: theme.roundness.full,
+      backgroundColor: theme.colors.surface,
+      borderWidth: 1,
+      borderColor: theme.colors.border,
+      gap: 2,
+    },
+    layoutToggleBtn: {
+      width: 32,
+      height: 28,
+      borderRadius: theme.roundness.full,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    layoutToggleBtnActive: {
+      backgroundColor: theme.colors.primary,
     },
     headerTitle: {
       color: theme.colors.text,
-      fontSize: 30,
-      lineHeight: 36,
+      fontSize: 22,
+      lineHeight: 28,
       fontWeight: '900',
-    },
-    headerSub: {
-      color: theme.colors.textMuted,
-      fontSize: 14,
-      fontWeight: '600',
-      lineHeight: 20,
-      marginTop: 4,
+      flexShrink: 1,
     },
     listBtn: {
       flexDirection: 'row',
       alignItems: 'center',
       justifyContent: 'center',
       backgroundColor: theme.colors.primary,
-      minHeight: 44,
-      paddingHorizontal: 14,
+      height: 36,
+      paddingHorizontal: 13,
       borderRadius: theme.roundness.full,
-      gap: 7,
+      gap: 4,
       flexShrink: 0,
     },
     listBtnDisabled: {
@@ -806,22 +854,29 @@ const createStyles = (theme: AppTheme) =>
       paddingRight: 2,
     },
     marketNavTab: {
-      minHeight: 36,
+      height: 30,
       justifyContent: 'center',
       borderRadius: theme.roundness.full,
       paddingHorizontal: 12,
-      paddingVertical: 7,
+      backgroundColor: theme.colors.surface,
+      borderWidth: 1,
+      borderColor: theme.colors.border,
     },
     marketNavTabActive: {
-      backgroundColor: theme.colors.primary + '28',
+      backgroundColor: theme.colors.primary + '22',
+      borderColor: theme.colors.primary,
     },
     marketNavText: {
-      color: theme.colors.text,
-      fontSize: 14,
-      fontWeight: '900',
+      color: theme.colors.textMuted,
+      fontSize: 12.5,
+      fontWeight: '800',
     },
     marketNavTextActive: {
       color: theme.colors.primary,
+    },
+    browseListHeader: {
+      gap: 4,
+      paddingTop: 4,
     },
     viewModeRow: {
       flexDirection: 'row',
@@ -1078,25 +1133,25 @@ const createStyles = (theme: AppTheme) =>
       alignItems: 'center',
       justifyContent: 'space-between',
       gap: 10,
-      paddingHorizontal: 4,
-      paddingBottom: 12,
+      paddingHorizontal: 2,
+      paddingBottom: 10,
     },
     picksTitle: {
       flex: 1,
       color: theme.colors.text,
-      fontSize: 22,
+      fontSize: 17,
       fontWeight: '900',
     },
     picksLocation: {
       flexDirection: 'row',
       alignItems: 'center',
       gap: 4,
-      maxWidth: '56%',
+      maxWidth: '58%',
     },
     picksLocationText: {
       color: theme.colors.primary,
-      fontSize: 14,
-      fontWeight: '900',
+      fontSize: 12.5,
+      fontWeight: '800',
     },
     mapContent: {
       paddingTop: theme.spacing.sm,
@@ -1109,10 +1164,10 @@ const createStyles = (theme: AppTheme) =>
     emptyState: {
       alignItems: 'center',
       justifyContent: 'center',
-      marginTop: 72,
+      marginTop: 28,
       marginHorizontal: theme.spacing.md,
       paddingHorizontal: theme.spacing.lg,
-      paddingVertical: theme.spacing.xl,
+      paddingVertical: theme.spacing.lg,
       borderRadius: theme.roundness.lg,
       borderWidth: 1,
       borderColor: theme.colors.border,

@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Alert, Linking, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { Alert, Linking, Platform, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { BlurView } from 'expo-blur';
 import { useBottomTabBarHeight } from '@react-navigation/bottom-tabs';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
@@ -19,10 +20,10 @@ import { ModerationService } from '../../src/services/ModerationService';
 const VENT_RED = '#ff2f3a';
 
 export default function VentRoomScreen() {
-  const { theme } = useTheme();
+  const { theme, isDark } = useTheme();
   const { user } = useAuth();
   const { profile } = useProfile();
-  const styles = useMemo(() => createStyles(theme), [theme]);
+  const styles = useMemo(() => createStyles(theme, isDark), [theme, isDark]);
   const tabBarHeight = useBottomTabBarHeight();
   const router = useRouter();
   const [posts, setPosts] = useState<Post[]>([]);
@@ -256,59 +257,44 @@ export default function VentRoomScreen() {
   };
 
   return (
-    <SafeAreaView style={styles.container}>
+    <SafeAreaView style={styles.container} edges={['top']}>
+      {/* Slim Liquid Glass Top Bar */}
+      <View style={styles.topBar}>
+        {Platform.OS === 'ios' ? (
+          <BlurView intensity={60} tint={isDark ? 'dark' : 'light'} style={StyleSheet.absoluteFill} />
+        ) : null}
+        <View style={styles.topBarRow}>
+          <View style={styles.titleCluster}>
+            <View style={styles.flameDot}>
+              <Ionicons name="flame" size={14} color="#FFFFFF" />
+            </View>
+            <Text style={styles.title}>Vent Room</Text>
+            <View style={styles.anonChip}>
+              <Ionicons name="eye-off-outline" size={11} color={VENT_RED} />
+              <Text style={styles.anonChipText}>Anon</Text>
+            </View>
+          </View>
+
+          <TouchableOpacity
+            style={[styles.postVentBtn, !profile.verifiedCrew && styles.disabled]}
+            onPress={() => profile.verifiedCrew && setIsModalVisible(true)}
+            disabled={!profile.verifiedCrew}
+            activeOpacity={0.85}
+          >
+            <Ionicons name="add" size={16} color="#FFFFFF" />
+            <Text style={styles.postVentBtnText}>Vent</Text>
+          </TouchableOpacity>
+        </View>
+      </View>
+
       <ScrollView
         style={styles.scroll}
         contentContainerStyle={[styles.scrollContent, { paddingBottom: tabBarHeight + 28 }]}
         showsVerticalScrollIndicator={false}
       >
-        <View style={styles.header}>
-          <View style={styles.flameBadge}>
-            <Ionicons name="flame-outline" size={24} color={theme.colors.background} />
-          </View>
-          <View style={styles.headerCopy}>
-            <Text style={styles.kicker}>Crew Lounge</Text>
-            <Text style={styles.title}>Vent Room</Text>
-            <Text style={styles.subtitle}>
-              A separate crew-only space for rough trips, hotel chaos, delays, and the stuff only
-              other crew understand.
-            </Text>
-          </View>
-        </View>
-
-        <View style={styles.rulePanel}>
-          <View style={styles.ruleItem}>
-            <Ionicons name="eye-off-outline" size={17} color={VENT_RED} />
-            <Text style={styles.ruleText}>Anonymous starts on by default</Text>
-          </View>
-          <View style={styles.ruleItem}>
-            <Ionicons name="shield-checkmark-outline" size={17} color={VENT_RED} />
-            <Text style={styles.ruleText}>Verified crew only</Text>
-          </View>
-          <View style={styles.ruleItem}>
-            <Ionicons name="chatbubble-ellipses-outline" size={17} color={VENT_RED} />
-            <Text style={styles.ruleText}>{posts.length} vents</Text>
-          </View>
-        </View>
-
         {!profile.verifiedCrew ? (
           <CrewLockBanner message="Vent Room posting stays locked until your crew verification is approved." />
         ) : null}
-
-        <TouchableOpacity
-          style={[styles.composeCard, !profile.verifiedCrew && styles.disabled]}
-          onPress={() => profile.verifiedCrew && setIsModalVisible(true)}
-          disabled={!profile.verifiedCrew}
-        >
-          <View style={styles.composeIcon}>
-            <Ionicons name="create-outline" size={20} color={VENT_RED} />
-          </View>
-          <View style={styles.composeCopy}>
-            <Text style={styles.composeTitle}>Post a vent</Text>
-            <Text style={styles.composeText}>Anonymous crew pressure valve</Text>
-          </View>
-          <Ionicons name="chevron-forward" size={20} color={theme.colors.textMuted} />
-        </TouchableOpacity>
 
         <View style={styles.modeToggleRow}>
           <TouchableOpacity
@@ -451,69 +437,85 @@ export default function VentRoomScreen() {
   );
 }
 
-const createStyles = (theme: AppTheme) =>
+const createStyles = (theme: AppTheme, isDark = true) =>
   StyleSheet.create({
     container: {
       flex: 1,
       backgroundColor: theme.colors.background,
+    },
+    topBar: {
+      overflow: 'hidden',
+      paddingHorizontal: theme.spacing.md,
+      paddingTop: 6,
+      paddingBottom: 10,
+      backgroundColor: isDark ? 'rgba(14, 15, 24, 0.72)' : 'rgba(255, 255, 255, 0.84)',
+      borderBottomWidth: StyleSheet.hairlineWidth,
+      borderBottomColor: isDark ? 'rgba(255, 255, 255, 0.14)' : 'rgba(0, 0, 0, 0.08)',
+    },
+    topBarRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: 10,
+    },
+    titleCluster: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 8,
+    },
+    flameDot: {
+      width: 26,
+      height: 26,
+      borderRadius: 13,
+      backgroundColor: VENT_RED,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    anonChip: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 4,
+      paddingHorizontal: 8,
+      paddingVertical: 3,
+      borderRadius: theme.roundness.full,
+      backgroundColor: VENT_RED + '1A',
+      borderWidth: 1,
+      borderColor: VENT_RED + '44',
+    },
+    anonChipText: {
+      color: VENT_RED,
+      fontSize: 11,
+      fontWeight: '900',
+    },
+    postVentBtn: {
+      height: 34,
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 4,
+      paddingHorizontal: 13,
+      borderRadius: theme.roundness.full,
+      backgroundColor: VENT_RED,
+    },
+    postVentBtnText: {
+      color: '#FFFFFF',
+      fontSize: 12.5,
+      fontWeight: '900',
     },
     scroll: {
       flex: 1,
     },
     scrollContent: {
       padding: theme.spacing.md,
-      gap: theme.spacing.md,
+      gap: 12,
       maxWidth: 960,
       width: '100%',
       alignSelf: 'center',
     },
-    header: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      gap: theme.spacing.md,
-      borderRadius: 22,
-      borderWidth: 1,
-      borderColor: VENT_RED + '52',
-      backgroundColor: VENT_RED + '12',
-      padding: theme.spacing.md,
-    },
-    flameBadge: {
-      width: 58,
-      height: 58,
-      borderRadius: 29,
-      alignItems: 'center',
-      justifyContent: 'center',
-      backgroundColor: VENT_RED,
-    },
-    headerCopy: {
-      flex: 1,
-      gap: 4,
-    },
-    kicker: {
-      color: VENT_RED,
-      fontSize: 11,
-      fontWeight: '900',
-      textTransform: 'uppercase',
-      letterSpacing: 1.2,
-    },
     title: {
       color: theme.colors.text,
-      fontSize: 30,
+      fontSize: 22,
+      lineHeight: 28,
       fontWeight: '900',
-    },
-    subtitle: {
-      color: theme.colors.textMuted,
-      fontSize: 13,
-      lineHeight: 19,
-      fontWeight: '700',
-    },
-    rulePanel: {
-      borderRadius: theme.roundness.lg,
-      borderWidth: 1,
-      borderColor: theme.colors.border,
-      backgroundColor: theme.colors.surface,
-      padding: theme.spacing.md,
-      gap: 10,
     },
     ruleItem: {
       flexDirection: 'row',

@@ -47,17 +47,31 @@ export default function TabLayout() {
             tabBarStyle: useSideNavigation
               ? { display: 'none' }
               : {
-                  backgroundColor: Platform.OS === 'ios' ? 'transparent' : '#050505',
-                  borderTopColor: 'rgba(255,255,255,0.08)',
+                  backgroundColor: Platform.OS === 'ios' ? 'rgba(10, 11, 18, 0.56)' : '#07080F',
+                  borderTopColor: isDark ? 'rgba(255,255,255,0.18)' : 'rgba(0,0,0,0.08)',
                   borderTopWidth: StyleSheet.hairlineWidth,
                   height: isTablet ? 78 : 72,
                   paddingBottom: isTablet ? 14 : 12,
                   paddingTop: 4,
                   paddingHorizontal: isTablet ? 40 : 0,
+                  position: Platform.OS === 'ios' ? 'absolute' : 'relative',
+                  elevation: 0,
                 },
             tabBarBackground: () =>
               !useSideNavigation && Platform.OS === 'ios' ? (
-                <BlurView intensity={80} tint={isDark ? 'dark' : 'light'} style={StyleSheet.absoluteFill} />
+                <View style={StyleSheet.absoluteFill}>
+                  <BlurView intensity={85} tint={isDark ? 'dark' : 'light'} style={StyleSheet.absoluteFill} />
+                  <View
+                    style={[
+                      StyleSheet.absoluteFill,
+                      {
+                        backgroundColor: isDark
+                          ? 'rgba(12, 13, 22, 0.42)'
+                          : 'rgba(255, 255, 255, 0.64)',
+                      },
+                    ]}
+                  />
+                </View>
               ) : null,
           }}
         >
@@ -120,7 +134,7 @@ export default function TabLayout() {
           <Tabs.Screen
             name="community"
             options={{
-              title: 'Community',
+              title: 'Crew',
               tabBarIcon: ({ color, size, focused }) => (
                 <Ionicons name={focused ? 'people' : 'people-outline'} size={size} color={color} />
               ),
