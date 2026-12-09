@@ -150,12 +150,14 @@ export function CrewMap({
           userLocation={userLocation}
           center={center}
           focusCoordinates={focusCoordinates}
+          focusDelta={focusDelta}
           focusRevision={focusRevision}
           onMapPress={onMapPress}
           userProfile={userProfile}
           onMePress={onMePress}
           onLocateMeRequest={onLocateMeRequest}
           navigationRouteGeometry={navigationRouteGeometry}
+          selectedTerminalZone={selectedTerminalZone}
           selectedFloorLevel={selectedFloorLevel}
           tempAlertCoordinate={tempAlertCoordinate}
           onTempAlertCoordinateChange={onTempAlertCoordinateChange}

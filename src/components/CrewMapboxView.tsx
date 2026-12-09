@@ -45,6 +45,7 @@ interface CrewMapboxViewProps {
   userLocation: { latitude: number; longitude: number } | null;
   center: { latitude: number; longitude: number };
   focusCoordinates?: { latitude: number; longitude: number } | null;
+  focusDelta?: { latitudeDelta: number; longitudeDelta: number } | null;
   focusRevision?: number;
   onMapPress?: (coordinate: Coordinates) => void;
   userProfile?: {
@@ -57,6 +58,7 @@ interface CrewMapboxViewProps {
   onMePress?: () => void;
   onLocateMeRequest?: () => void;
   navigationRouteGeometry?: [number, number][] | null;
+  selectedTerminalZone?: string;
   selectedFloorLevel?: string;
   tempAlertCoordinate?: Coordinates | null;
   onTempAlertCoordinateChange?: (coordinate: Coordinates) => void;
@@ -76,12 +78,14 @@ export function CrewMapboxView({
   userLocation,
   center,
   focusCoordinates,
+  focusDelta,
   focusRevision,
   onMapPress,
   userProfile,
   onMePress,
   onLocateMeRequest,
   navigationRouteGeometry,
+  selectedTerminalZone,
   selectedFloorLevel,
   tempAlertCoordinate = null,
   onTempAlertCoordinateChange,
@@ -122,23 +126,32 @@ export function CrewMapboxView({
     return parts[0] || 'Me';
   }, [userProfile]);
 
-  // Move camera dynamically when user shifts focus (recenters or selects from list)
+  // Move camera dynamically when user shifts focus (recenters, switches terminal/level, or selects from list)
   useEffect(() => {
     if (focusCoordinates && cameraRef.current) {
       const isFirst = isFirstRender.current;
       isFirstRender.current = false;
-      
+
       const isNavigating = navigationRouteGeometry && navigationRouteGeometry.length > 0;
-      const zoomLevel = isNavigating ? 19.2 : 16.8; // Deep zoom in during active walk navigation!
+      const latDelta = focusDelta?.latitudeDelta ?? 0.016;
+      const zoomLevel = isNavigating
+        ? 19.2
+        : latDelta <= 0.0045
+          ? 17.8
+          : latDelta <= 0.007
+            ? 17.3
+            : latDelta <= 0.013
+              ? 16.7
+              : 16.3;
 
       cameraRef.current.setCamera({
         centerCoordinate: [focusCoordinates.longitude, focusCoordinates.latitude],
-        zoomLevel: zoomLevel,
-        animationDuration: 0, // Disabled transition animation for instant response
+        zoomLevel,
+        animationDuration: isFirst ? 0 : 420,
       });
       currentZoomRef.current = zoomLevel;
     }
-  }, [focusCoordinates, focusRevision, navigationRouteGeometry]);
+  }, [focusCoordinates, focusDelta, focusRevision, navigationRouteGeometry]);
 
   const handleZoomIn = () => {
     if (cameraRef.current) {
@@ -233,6 +246,62 @@ export function CrewMapboxView({
       ],
     } as any;
   }, [userLocation, activeSelectedCoordinate, navigationRouteGeometry]);
+
+  const getSpotDotColor = (loc: CrewLocation): string => {
+    if (loc.id === selectedLocationId) return '#E066FF';
+    if (loc.isCrewFavorite) return '#FFD166';
+    if (loc.airportCoreKind === 'SECURITY') return '#FF6B6B';
+    if (loc.type === LocationType.COFFEE) return '#F59E0B';
+    if (loc.type === LocationType.RESTAURANT) return '#10B981';
+    if (loc.type === LocationType.LOUNGE) return '#FFD166';
+    if (loc.type === LocationType.SHOPPING) return '#C084FC';
+    if (loc.airportCoreKind === 'SHUTTLE' || loc.airportCoreKind === 'GROUND') return '#38BDF8';
+    return '#72DDE1';
+  };
+
+  // GPU-accelerated GeoJSON layer for all floor-matched airport directory spots
+  const floorSpotsGeoJSON = useMemo(() => {
+    const validFeatures = locations
+      .filter(
+        (loc) =>
+          loc.coordinate &&
+          typeof loc.coordinate.latitude === 'number' &&
+          typeof loc.coordinate.longitude === 'number' &&
+          Number.isFinite(loc.coordinate.latitude) &&
+          Number.isFinite(loc.coordinate.longitude)
+      )
+      .map((loc) => ({
+        type: 'Feature' as const,
+        id: loc.id,
+        properties: {
+          id: loc.id,
+          name: loc.shortLabel || loc.name,
+          color: getSpotDotColor(loc),
+          isSelected: loc.id === selectedLocationId ? 1 : 0,
+        },
+        geometry: {
+          type: 'Point' as const,
+          coordinates: [loc.coordinate.longitude, loc.coordinate.latitude],
+        },
+      }));
+
+    return {
+      type: 'FeatureCollection' as const,
+      features: validFeatures,
+    } as any;
+  }, [locations, selectedLocationId, selectedTerminalZone, selectedFloorLevel]);
+
+  const handleFloorSpotPress = (event: any) => {
+    const feature = event?.features?.[0];
+    const spotId = feature?.properties?.id || feature?.id;
+    if (!spotId) return;
+
+    const matched = locations.find((loc) => loc.id === spotId);
+    if (matched) {
+      lastMarkerSelectedTime.current = Date.now();
+      onSelectLocation(matched);
+    }
+  };
 
   const handleSelectMarker = (loc: CrewLocation) => {
     lastMarkerSelectedTime.current = Date.now();
@@ -533,8 +602,8 @@ export function CrewMapboxView({
           console.log('[MAP_DEBUG] Closest database location:', closestLoc.name, 'at distance (meters):', minDistance, 'coords:', closestLoc.coordinate);
         }
         
-        // Use 12 meters as the threshold for touch forgiveness
-        if (closestLoc && minDistance < 12) {
+        // Use 22 meters as the threshold for touch forgiveness across terminal floors
+        if (closestLoc && minDistance < 22) {
           console.log('[MAP_DEBUG] Found close location via fallback coordinate match:', closestLoc.name, 'distance meters:', minDistance);
           onSelectLocation(closestLoc);
           didSelectPoi = true;
@@ -649,6 +718,46 @@ export function CrewMapboxView({
             />
           </Mapbox.ShapeSource>
         )}
+
+        {/* GPU-Accelerated Floor-Filtered Airport Directory Spots & Labels */}
+        <Mapbox.ShapeSource
+          id="airportFloorSpotsSource"
+          shape={floorSpotsGeoJSON}
+          hitbox={{ width: 28, height: 28 }}
+          onPress={handleFloorSpotPress}
+        >
+          <Mapbox.CircleLayer
+            id="airportFloorSpotsCircles"
+            style={{
+              circleColor: ['get', 'color'],
+              circleRadius: [
+                'case',
+                ['==', ['get', 'isSelected'], 1],
+                9,
+                6.5,
+              ],
+              circleStrokeWidth: 1.8,
+              circleStrokeColor: '#FFFFFF',
+              circleOpacity: 0.95,
+            }}
+          />
+          <Mapbox.SymbolLayer
+            id="airportFloorSpotsLabels"
+            minZoomLevel={15.6}
+            style={{
+              textField: ['get', 'name'],
+              textSize: 11,
+              textFont: ['DIN Pro Bold', 'Arial Unicode MS Bold'],
+              textOffset: [0, 1.35],
+              textAnchor: 'top',
+              textMaxWidth: 10,
+              textColor: isDark ? '#F8FAFC' : '#0F172A',
+              textHaloColor: isDark ? 'rgba(6, 7, 11, 0.92)' : 'rgba(255, 255, 255, 0.94)',
+              textHaloWidth: 1.4,
+              textAllowOverlap: false,
+            }}
+          />
+        </Mapbox.ShapeSource>
 
         {/* Crew Alerts Markers */}
         {(alerts || [])

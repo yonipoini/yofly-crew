@@ -158,36 +158,42 @@ export const OrderAheadService = {
 
   async openOrderAhead(
     location: Pick<CrewLocation, 'name' | 'type' | 'airportCode' | 'websiteUri' | 'cuisine'>,
-    theme?: AppTheme
+    _theme?: AppTheme
   ): Promise<boolean> {
     const target = this.resolveOrderAheadTarget(location);
-    if (!target) {
+    if (!target || !target.url) {
       Alert.alert('Ordering Unavailable', 'Online ordering is not available for this location.');
       return false;
     }
 
+    const url = target.url.trim();
+
     try {
-      if (Platform.OS !== 'web') {
-        // Lazy require so OTA updates to existing App Store binaries without expo-web-browser
-        // never crash and gracefully fall back to Linking.openURL.
-        const WebBrowser = require('expo-web-browser');
-        if (typeof WebBrowser?.openBrowserAsync === 'function') {
-          await WebBrowser.openBrowserAsync(target.url, {
-            presentationStyle: WebBrowser?.WebBrowserPresentationStyle?.PAGE_SHEET,
-            dismissButtonStyle: 'done',
-            toolbarColor: theme?.colors.surface || '#0B1320',
-            controlsColor: theme?.colors.primary || '#00E5FF',
-            enableBarCollapsing: true,
-          });
-          return true;
-        }
+      // Only invoke ExpoWebBrowser if it is already registered in this native binary's JSI runtime.
+      // Never call require('expo-web-browser') dynamically so older OTA binaries cannot crash.
+      const nativeWebBrowser =
+        Platform.OS !== 'web' ? (globalThis as any)?.expo?.modules?.ExpoWebBrowser : null;
+
+      if (nativeWebBrowser && typeof nativeWebBrowser.openBrowserAsync === 'function') {
+        await nativeWebBrowser.openBrowserAsync(url, {
+          dismissButtonStyle: 'done',
+          presentationStyle: 'pageSheet',
+          enableBarCollapsing: true,
+        });
+        return true;
       }
 
-      await Linking.openURL(target.url);
+      const supported = await Linking.canOpenURL(url);
+      if (!supported) {
+        Alert.alert('Unable to Open Order Page', 'No browser is available to open online ordering.');
+        return false;
+      }
+
+      await Linking.openURL(url);
       return true;
     } catch {
       try {
-        await Linking.openURL(target.url);
+        await Linking.openURL(url);
         return true;
       } catch {
         Alert.alert('Unable to Open Order Page', 'Could not open mobile ordering right now.');

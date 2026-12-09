@@ -196,28 +196,49 @@ const matchLocationToMcoLayout = (
   let zoneMatch = true;
   if (zone !== 'ALL') {
     const locZone = (location.zone || '').toLowerCase();
+    const locLevel = (location.level || '').toLowerCase();
     const locName = (location.name || '').toLowerCase();
     const locShort = (location.shortLabel || '').toLowerCase();
     const locAddress = (location.address || '').toLowerCase();
-    
+    const combined = `${locZone} ${locLevel} ${locName} ${locShort} ${locAddress}`;
+
     if (zone === 'MAIN_AB') {
-      zoneMatch = locZone.includes('a/b') || locZone.includes('main terminal') || locName.includes('main terminal') || locShort.includes('main') || (!locZone && !locShort && locAddress.includes('main terminal'));
-      // exclude airsides/gates from main terminal A/B
-      if (locZone.includes('airside') || locZone.includes('gates') || locShort.includes('airside') || locShort.includes('gate') || locName.includes('gate') || locName.includes('airside')) {
+      zoneMatch =
+        locZone.includes('a/b') ||
+        locZone.includes('main terminal') ||
+        locName.includes('main terminal') ||
+        locShort.includes('main') ||
+        (!locZone && !locShort && locAddress.includes('main terminal'));
+      if (locZone.includes('airside') || locLevel.includes('gates ')) {
         zoneMatch = false;
       }
     } else if (zone === 'AS1') {
-      zoneMatch = locZone.includes('airside 1') || locShort.includes('airside 1') || locShort.includes('gates 1-29') || locName.includes('airside 1') || locName.includes('gates 1-29') || (location.coordinate.latitude > 28.433 && location.coordinate.longitude < -81.309);
+      zoneMatch =
+        combined.includes('gates 1-29') ||
+        combined.includes('airside 1') ||
+        (location.coordinate.latitude > 28.433 && location.coordinate.longitude < -81.31);
     } else if (zone === 'AS3') {
-      zoneMatch = locZone.includes('airside 3') || locShort.includes('airside 3') || locShort.includes('gates 30-59') || locName.includes('airside 3') || locName.includes('gates 30-59') || (location.coordinate.latitude > 28.433 && location.coordinate.longitude > -81.307);
+      // Gates 30-59 (SW concourse in MCO data)
+      zoneMatch =
+        combined.includes('gates 30-59') ||
+        (locZone.includes('airside 3') && !combined.includes('gates 100-129')) ||
+        (location.coordinate.latitude < 28.4285 && location.coordinate.latitude > 28.422 && location.coordinate.longitude < -81.31);
     } else if (zone === 'AS4') {
-      zoneMatch = locZone.includes('airside 4') || locShort.includes('airside 4') || locShort.includes('gates 70-99') || locName.includes('airside 4') || locName.includes('gates 70-99') || (location.coordinate.latitude < 28.428 && location.coordinate.longitude > -81.307);
+      // Gates 70-99 (SE concourse)
+      zoneMatch =
+        combined.includes('gates 70-99') ||
+        combined.includes('airside 4') ||
+        (location.coordinate.latitude < 28.4285 && location.coordinate.latitude > 28.422 && location.coordinate.longitude > -81.305);
     } else if (zone === 'AS2') {
-      zoneMatch = locZone.includes('airside 2') || locShort.includes('airside 2') || locShort.includes('gates 100-129') || locName.includes('airside 2') || locName.includes('gates 100-129') || (location.coordinate.latitude < 28.428 && location.coordinate.longitude < -81.309);
+      // Gates 100-129 (NE concourse in MCO data)
+      zoneMatch =
+        combined.includes('gates 100-129') ||
+        (locZone.includes('airside 2') && !combined.includes('gates 30-59')) ||
+        (location.coordinate.latitude > 28.433 && location.coordinate.longitude > -81.305);
     } else if (zone === 'MAIN_C') {
-      zoneMatch = locZone.includes('terminal c') || locName.includes('terminal c') || locShort.includes('terminal c') || locAddress.includes('terminal c');
+      zoneMatch = combined.includes('terminal c');
     } else if (zone === 'TRAIN') {
-      zoneMatch = locZone.includes('train') || locZone.includes('transit') || locName.includes('train') || locName.includes('station') || locShort.includes('train');
+      zoneMatch = combined.includes('train') || combined.includes('brightline') || combined.includes('station');
     }
   }
 
@@ -228,8 +249,10 @@ const matchLocationToMcoLayout = (
   if (normalizedLevel !== 'ALL') {
     const locLevel = (location.level || '').toLowerCase();
     const locName = (location.name || '').toLowerCase();
-    
-    if (normalizedLevel === '1') {
+
+    if (zone === 'TRAIN') {
+      levelMatch = true;
+    } else if (normalizedLevel === '1') {
       levelMatch = locLevel.includes('1') || locLevel.includes('ground') || locLevel.includes('curb') || locLevel.includes('transport');
     } else if (normalizedLevel === '2') {
       levelMatch = locLevel.includes('2') || locLevel.includes('arrival') || locLevel.includes('baggage');
@@ -242,7 +265,7 @@ const matchLocationToMcoLayout = (
     } else if (normalizedLevel === 'TRAIN_PLATFORM') {
       levelMatch = locLevel.includes('platform') || locLevel.includes('train') || locLevel.includes('level 2') || locLevel.includes('2');
     } else if (normalizedLevel === 'AS_GATES') {
-      levelMatch = locLevel.includes('gate') || locLevel.includes('post-security') || locLevel.includes('concourse');
+      levelMatch = locLevel.includes('gate') || locLevel.includes('post-security') || locLevel.includes('concourse') || locLevel.includes('airside') || !locLevel;
     }
   }
 
@@ -2508,6 +2531,19 @@ export default function MapScreen() {
       base = sortSearchResults(base, query);
     }
 
+    // 2a. Always include curated MCO local floor places in AIRPORT mode even without a search query
+    if (!query && displayMode === 'AIRPORT' && activeAirportCode === 'MCO' && mcoLocalLocations.length > 0) {
+      const existingIds = new Set(base.map((l) => l.id));
+      const merged = [...base];
+      mcoLocalLocations.forEach((loc) => {
+        if (!existingIds.has(loc.id)) {
+          existingIds.add(loc.id);
+          merged.push(loc);
+        }
+      });
+      base = merged;
+    }
+
     // 2b. Filter by selected terminal zone and floor level concurrently (only when not searching or category filtering)
     if (!query && selectedDirectoryCategory === 'ALL') {
       if (activeAirportCode === 'MCO') {
@@ -2530,11 +2566,11 @@ export default function MapScreen() {
     // 3. Distance and highlight filters for AIRPORT mode
     if (displayMode === 'AIRPORT') {
       base = base.filter((location) => {
-        if (location.airportCore) {
+        if (location.airportCore || location.source === 'airport') {
           return true;
         }
         const distMiles = getDistanceMiles(activeAirportCenter, location.coordinate);
-        return distMiles <= 1.55;
+        return distMiles <= 2.5;
       });
 
       // Ensure selectedDirectoryEntry's location is always included so it's shown/highlighted
@@ -4289,20 +4325,62 @@ export default function MapScreen() {
       {displayMode === 'AIRPORT' && (
         (activeAirportCode === 'MCO' || activeAirportCode === 'JFK') ? (
           <>
-            <View style={styles.indoorSelectorPillContainer}>
+            <View style={[styles.indoorSelectorPillContainer, { top: hubTop + 60 }]}>
               <TouchableOpacity
                 style={styles.indoorSelectorPill}
-                activeOpacity={0.8}
+                activeOpacity={0.82}
                 onPress={() => setIsTerminalSelectorVisible(true)}
               >
-                <Ionicons name="map-outline" size={16} color={theme.colors.primary} />
+                {Platform.OS === 'ios' ? (
+                  <BlurView intensity={65} tint={isDark ? 'dark' : 'light'} style={StyleSheet.absoluteFill} />
+                ) : null}
+                <Ionicons name="layers-outline" size={15} color={theme.colors.primary} />
                 <Text style={styles.indoorSelectorPillText}>
                   {selectedTerminalZone === 'ALL' && selectedFloorLevel === 'ALL'
                     ? 'Outdoor View'
                     : getActiveSelectorLabel()}
                 </Text>
+                <View style={styles.indoorCountBadge}>
+                  <Text style={styles.indoorCountBadgeText}>{displayedLocations.length}</Text>
+                </View>
                 <Ionicons name="chevron-down" size={14} color={theme.colors.textMuted} />
               </TouchableOpacity>
+
+              {/* 1-Tap Liquid Glass Floor Switcher for multi-level terminals */}
+              {selectedTerminalZone !== 'ALL' && getSelectorLevelsForZone().length > 1 ? (
+                <View style={styles.quickFloorRail}>
+                  {Platform.OS === 'ios' ? (
+                    <BlurView intensity={65} tint={isDark ? 'dark' : 'light'} style={StyleSheet.absoluteFill} />
+                  ) : null}
+                  {getSelectorLevelsForZone().map((lvl) => {
+                    const actualLevelValue =
+                      lvl === 'B' && selectedTerminalZone === 'MAIN_AB'
+                        ? 'TUNNEL'
+                        : lvl === 'B' && selectedTerminalZone === 'TRAIN'
+                          ? 'TRAIN_PLATFORM'
+                          : lvl;
+                    const isActive =
+                      selectedFloorLevel === actualLevelValue ||
+                      (lvl === 'B' && (selectedFloorLevel === 'TUNNEL' || selectedFloorLevel === 'TRAIN_PLATFORM' || selectedFloorLevel === 'B'));
+
+                    return (
+                      <TouchableOpacity
+                        key={lvl}
+                        style={[styles.quickFloorBtn, isActive && styles.quickFloorBtnActive]}
+                        activeOpacity={0.8}
+                        onPress={() => {
+                          setSelectedLocation(null);
+                          setSelectedFloorLevel(actualLevelValue);
+                        }}
+                      >
+                        <Text style={[styles.quickFloorBtnText, isActive && styles.quickFloorBtnTextActive]}>
+                          {lvl === 'B' ? 'B' : `L${lvl}`}
+                        </Text>
+                      </TouchableOpacity>
+                    );
+                  })}
+                </View>
+              ) : null}
             </View>
 
             <Modal
@@ -4319,11 +4397,11 @@ export default function MapScreen() {
                 <BlurView tint="dark" intensity={85} style={styles.selectorBlurContainer}>
                   <TouchableOpacity 
                     activeOpacity={1} 
-                    style={[styles.selectorSheet, { backgroundColor: theme.colors.background }]}
+                    style={[styles.selectorSheet, { backgroundColor: isDark ? 'rgba(14, 15, 24, 0.88)' : 'rgba(255, 255, 255, 0.94)' }]}
                   >
                     <View style={styles.selectorHeader}>
                       <Text style={[styles.selectorTitle, { color: theme.colors.text }]}>
-                        {activeAirportCode === 'JFK' ? 'JFK Terminal & Building Maps' : 'MCO Terminal & Floor Maps'}
+                        {activeAirportCode === 'JFK' ? 'JFK Terminal & Floor Maps' : 'MCO Terminal & Floor Maps'}
                       </Text>
                       <TouchableOpacity onPress={() => setIsTerminalSelectorVisible(false)} style={styles.selectorCloseBtn}>
                         <Ionicons name="close-circle" size={24} color={theme.colors.textMuted} />
@@ -4337,9 +4415,11 @@ export default function MapScreen() {
                           selectedTerminalZone === 'ALL' && selectedFloorLevel === 'ALL' && styles.selectorItemActive
                         ]}
                         onPress={() => {
+                          setSelectedLocation(null);
                           setSelectedTerminalZone('ALL');
                           setSelectedFloorLevel('ALL');
                           setIsTerminalSelectorVisible(false);
+                          focusMap(activeAirportCenter, HUB_DELTA);
                         }}
                       >
                         <Ionicons name="globe-outline" size={18} color={selectedTerminalZone === 'ALL' && selectedFloorLevel === 'ALL' ? '#FFF' : theme.colors.primary} />
@@ -4364,49 +4444,59 @@ export default function MapScreen() {
                                 key={opt.label}
                                 style={[styles.selectorItem, isSelected && styles.selectorItemActive]}
                                 onPress={() => {
+                                  setSelectedLocation(null);
                                   setSelectedTerminalZone(opt.zone);
                                   setSelectedFloorLevel(opt.level);
                                   setIsTerminalSelectorVisible(false);
-                                  
-                                  // Focus camera on the selected zone
+
+                                  // Focus Mapbox camera directly on the exact selected terminal/concourse
                                   let targetCoords = activeAirportCenter;
                                   let targetDelta = HUB_DELTA;
                                   if (activeAirportCode === 'JFK') {
                                     if (opt.zone === 'T1') {
                                       targetCoords = { latitude: 40.6435, longitude: -73.7895 };
-                                      targetDelta = { latitudeDelta: 0.006, longitudeDelta: 0.006 };
+                                      targetDelta = { latitudeDelta: 0.0045, longitudeDelta: 0.0045 };
                                     } else if (opt.zone === 'T4') {
                                       targetCoords = { latitude: 40.6425, longitude: -73.7785 };
-                                      targetDelta = { latitudeDelta: 0.006, longitudeDelta: 0.006 };
+                                      targetDelta = { latitudeDelta: 0.0045, longitudeDelta: 0.0045 };
                                     } else if (opt.zone === 'T5') {
                                       targetCoords = { latitude: 40.6460, longitude: -73.7745 };
-                                      targetDelta = { latitudeDelta: 0.006, longitudeDelta: 0.006 };
+                                      targetDelta = { latitudeDelta: 0.0045, longitudeDelta: 0.0045 };
                                     } else if (opt.zone === 'T7') {
                                       targetCoords = { latitude: 40.6475, longitude: -73.7725 };
-                                      targetDelta = { latitudeDelta: 0.006, longitudeDelta: 0.006 };
+                                      targetDelta = { latitudeDelta: 0.0045, longitudeDelta: 0.0045 };
                                     } else if (opt.zone === 'T8') {
                                       targetCoords = { latitude: 40.6470, longitude: -73.7885 };
-                                      targetDelta = { latitudeDelta: 0.006, longitudeDelta: 0.006 };
+                                      targetDelta = { latitudeDelta: 0.0045, longitudeDelta: 0.0045 };
                                     } else if (opt.zone === 'TWA') {
                                       targetCoords = { latitude: 40.6455, longitude: -73.7775 };
-                                      targetDelta = { latitudeDelta: 0.004, longitudeDelta: 0.004 };
+                                      targetDelta = { latitudeDelta: 0.0038, longitudeDelta: 0.0038 };
                                     } else if (opt.zone === 'FED_CIRCLE') {
                                       targetCoords = { latitude: 40.6586, longitude: -73.8070 };
-                                      targetDelta = { latitudeDelta: 0.004, longitudeDelta: 0.004 };
+                                      targetDelta = { latitudeDelta: 0.0042, longitudeDelta: 0.0042 };
                                     }
-                                  } else { // MCO
+                                  } else { // MCO exact terminal & airside concourse coordinates
                                     if (opt.zone === 'MAIN_AB') {
-                                      targetCoords = { latitude: 28.4310, longitude: -81.3078 };
-                                      targetDelta = { latitudeDelta: 0.006, longitudeDelta: 0.006 };
-                                    } else if (['AS1', 'AS2', 'AS3', 'AS4'].includes(opt.zone)) {
-                                      targetCoords = { latitude: 28.4310, longitude: -81.3080 };
-                                      targetDelta = { latitudeDelta: 0.012, longitudeDelta: 0.012 };
+                                      targetCoords = { latitude: 28.4312, longitude: -81.3081 };
+                                      targetDelta = { latitudeDelta: 0.0044, longitudeDelta: 0.0044 };
+                                    } else if (opt.zone === 'AS1') {
+                                      targetCoords = { latitude: 28.4347, longitude: -81.3142 };
+                                      targetDelta = { latitudeDelta: 0.0042, longitudeDelta: 0.0042 };
+                                    } else if (opt.zone === 'AS3') {
+                                      targetCoords = { latitude: 28.4263, longitude: -81.3128 };
+                                      targetDelta = { latitudeDelta: 0.0042, longitudeDelta: 0.0042 };
+                                    } else if (opt.zone === 'AS4') {
+                                      targetCoords = { latitude: 28.4268, longitude: -81.3013 };
+                                      targetDelta = { latitudeDelta: 0.0042, longitudeDelta: 0.0042 };
+                                    } else if (opt.zone === 'AS2') {
+                                      targetCoords = { latitude: 28.4357, longitude: -81.3013 };
+                                      targetDelta = { latitudeDelta: 0.0042, longitudeDelta: 0.0042 };
                                     } else if (opt.zone === 'MAIN_C') {
-                                      targetCoords = { latitude: 28.4180, longitude: -81.3072 };
-                                      targetDelta = { latitudeDelta: 0.006, longitudeDelta: 0.006 };
+                                      targetCoords = { latitude: 28.4118, longitude: -81.3138 };
+                                      targetDelta = { latitudeDelta: 0.0044, longitudeDelta: 0.0044 };
                                     } else if (opt.zone === 'TRAIN') {
-                                      targetCoords = { latitude: 28.4190, longitude: -81.3022 };
-                                      targetDelta = { latitudeDelta: 0.004, longitudeDelta: 0.004 };
+                                      targetCoords = { latitude: 28.4115, longitude: -81.3082 };
+                                      targetDelta = { latitudeDelta: 0.0038, longitudeDelta: 0.0038 };
                                     }
                                   }
                                   focusMap(targetCoords, targetDelta);
@@ -6355,29 +6445,75 @@ const createStyles = (theme: AppTheme, isDark: boolean) =>
     indoorSelectorPillContainer: {
       position: 'absolute',
       right: theme.spacing.md,
-      top: Platform.OS === 'ios' ? 136 : 116,
+      top: Platform.OS === 'ios' ? 130 : 112,
       zIndex: 110,
+      alignItems: 'flex-end',
+      gap: 8,
     },
     indoorSelectorPill: {
       flexDirection: 'row',
       alignItems: 'center',
-      backgroundColor: isDark ? 'rgba(20, 20, 20, 0.88)' : 'rgba(255, 255, 255, 0.94)',
+      overflow: 'hidden',
+      backgroundColor: isDark ? 'rgba(18, 20, 32, 0.62)' : 'rgba(255, 255, 255, 0.84)',
       borderRadius: 20,
-      borderWidth: 1.5,
-      borderColor: theme.colors.primary,
-      paddingHorizontal: 12,
-      paddingVertical: 8,
+      borderWidth: 1,
+      borderColor: isDark ? 'rgba(217, 107, 232, 0.55)' : 'rgba(201, 87, 216, 0.45)',
+      paddingHorizontal: 11,
+      paddingVertical: 7,
       gap: 6,
       shadowColor: '#000',
-      shadowOffset: { width: 0, height: 4 },
-      shadowOpacity: 0.15,
-      shadowRadius: 8,
-      elevation: 4,
+      shadowOffset: { width: 0, height: 6 },
+      shadowOpacity: 0.22,
+      shadowRadius: 12,
+      elevation: 5,
     },
     indoorSelectorPillText: {
       color: theme.colors.text,
       fontSize: 12,
       fontWeight: '800',
+    },
+    indoorCountBadge: {
+      paddingHorizontal: 6,
+      paddingVertical: 2,
+      borderRadius: 9,
+      backgroundColor: isDark ? 'rgba(114, 221, 225, 0.18)' : 'rgba(47, 175, 192, 0.16)',
+    },
+    indoorCountBadgeText: {
+      color: theme.colors.accent,
+      fontSize: 10.5,
+      fontWeight: '900',
+    },
+    quickFloorRail: {
+      overflow: 'hidden',
+      borderRadius: 18,
+      borderWidth: 1,
+      borderColor: isDark ? 'rgba(255, 255, 255, 0.18)' : 'rgba(255, 255, 255, 0.9)',
+      backgroundColor: isDark ? 'rgba(18, 20, 32, 0.62)' : 'rgba(255, 255, 255, 0.82)',
+      padding: 4,
+      gap: 4,
+      shadowColor: '#000',
+      shadowOffset: { width: 0, height: 8 },
+      shadowOpacity: 0.22,
+      shadowRadius: 14,
+      elevation: 5,
+    },
+    quickFloorBtn: {
+      width: 36,
+      height: 30,
+      borderRadius: 12,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    quickFloorBtnActive: {
+      backgroundColor: theme.colors.primary,
+    },
+    quickFloorBtnText: {
+      color: theme.colors.textMuted,
+      fontSize: 11.5,
+      fontWeight: '900',
+    },
+    quickFloorBtnTextActive: {
+      color: theme.colors.background,
     },
     selectorModalOverlay: {
       flex: 1,
