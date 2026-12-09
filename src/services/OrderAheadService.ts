@@ -105,7 +105,7 @@ export const OrderAheadService = {
   },
 
   resolveOrderAheadTarget(
-    location?: Pick<CrewLocation, 'name' | 'type' | 'airportCode' | 'websiteUri' | 'cuisine'> | null
+    location?: Pick<CrewLocation, 'name' | 'type' | 'airportCode' | 'websiteUri' | 'googleMapsUri' | 'cuisine'> | null
   ): OrderAheadTarget | null {
     if (!location || !this.isOrderAheadEligible(location)) {
       return null;
@@ -115,23 +115,22 @@ export const OrderAheadService = {
     const cleanedName = cleanPlaceName(rawName) || rawName;
     const airportCode = (location.airportCode || '').trim().toUpperCase();
 
-    // 1. Official airport mobile ordering portal when available for major hubs
-    // (lets flight attendants select terminal/airside pickup directly for airport-specific restaurants)
+    // 1. Place's own official store-specific website if returned by Google Places / business profile
+    if (location.websiteUri && /^https?:\/\//i.test(location.websiteUri)) {
+      return {
+        url: location.websiteUri,
+        label: 'Order Ahead',
+        provider: cleanedName,
+      };
+    }
+
+    // 2. Official brand mobile order menu for major airport chains
     const chainMatch = CHAIN_ORDER_RULES.find((rule) => rule.pattern.test(cleanedName));
     if (chainMatch) {
       return {
         url: chainMatch.url,
         label: 'Order Ahead',
         provider: chainMatch.provider,
-      };
-    }
-
-    // 2. Place's own official website if available
-    if (location.websiteUri && /^https?:\/\//i.test(location.websiteUri)) {
-      return {
-        url: location.websiteUri,
-        label: 'Order Ahead',
-        provider: cleanedName,
       };
     }
 
@@ -145,7 +144,16 @@ export const OrderAheadService = {
       };
     }
 
-    // 4. Smart direct mobile-ordering search inside the in-app Safari/Chrome sheet
+    // 4. Direct Google Business Profile URI when available (often includes native Order Online button)
+    if (location.googleMapsUri && /^https?:\/\//i.test(location.googleMapsUri)) {
+      return {
+        url: location.googleMapsUri,
+        label: 'Order Ahead',
+        provider: cleanedName,
+      };
+    }
+
+    // 5. Smart direct mobile-ordering search
     const query = encodeURIComponent(
       `${cleanedName}${airportCode ? ` ${airportCode} airport` : ''} order online menu`
     );
@@ -157,7 +165,7 @@ export const OrderAheadService = {
   },
 
   async openOrderAhead(
-    location: Pick<CrewLocation, 'name' | 'type' | 'airportCode' | 'websiteUri' | 'cuisine'>,
+    location: Pick<CrewLocation, 'name' | 'type' | 'airportCode' | 'websiteUri' | 'googleMapsUri' | 'cuisine'>,
     _theme?: AppTheme
   ): Promise<boolean> {
     const target = this.resolveOrderAheadTarget(location);

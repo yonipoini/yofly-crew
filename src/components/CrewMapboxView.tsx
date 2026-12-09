@@ -259,6 +259,15 @@ export function CrewMapboxView({
     return '#72DDE1';
   };
 
+  const getSpotSortPriority = (loc: CrewLocation): number => {
+    if (loc.id === selectedLocationId) return 1;
+    if (loc.isCrewFavorite) return 2;
+    if (loc.type === LocationType.COFFEE || loc.type === LocationType.RESTAURANT) return 3;
+    if (loc.airportCoreKind === 'SECURITY' || loc.type === LocationType.LOUNGE) return 4;
+    if (loc.type === LocationType.SHOPPING) return 5;
+    return 6;
+  };
+
   // GPU-accelerated GeoJSON layer for all floor-matched airport directory spots
   const floorSpotsGeoJSON = useMemo(() => {
     const validFeatures = locations
@@ -278,6 +287,7 @@ export function CrewMapboxView({
           name: loc.shortLabel || loc.name,
           color: getSpotDotColor(loc),
           isSelected: loc.id === selectedLocationId ? 1 : 0,
+          sortKey: getSpotSortPriority(loc),
         },
         geometry: {
           type: 'Point' as const,
@@ -659,8 +669,10 @@ export function CrewMapboxView({
       >
         <Mapbox.Camera
           ref={cameraRef}
-          zoomLevel={16.2}
-          centerCoordinate={[center.longitude, center.latitude]}
+          defaultSettings={{
+            zoomLevel: 16.3,
+            centerCoordinate: [center.longitude, center.latitude],
+          }}
         />
 
         {/* Enable Mapbox Standard Style Indoor Airport Map Tileset */}
@@ -708,9 +720,10 @@ export function CrewMapboxView({
           <Mapbox.ShapeSource id="routeSource" shape={routeGeoJSON}>
             <Mapbox.LineLayer
               id="routeLine"
+              slot="top"
               style={{
                 lineColor: theme.colors.accent,
-                lineWidth: 3,
+                lineWidth: 3.5,
                 lineDasharray: [2, 2],
                 lineCap: 'round',
                 lineJoin: 'round',
@@ -719,42 +732,46 @@ export function CrewMapboxView({
           </Mapbox.ShapeSource>
         )}
 
-        {/* GPU-Accelerated Floor-Filtered Airport Directory Spots & Labels */}
+        {/* GPU-Accelerated Floor-Filtered Airport Directory Spots & Labels (slot="top" renders above 3D buildings) */}
         <Mapbox.ShapeSource
           id="airportFloorSpotsSource"
           shape={floorSpotsGeoJSON}
-          hitbox={{ width: 28, height: 28 }}
+          hitbox={{ width: 32, height: 32 }}
           onPress={handleFloorSpotPress}
         >
           <Mapbox.CircleLayer
             id="airportFloorSpotsCircles"
+            slot="top"
             style={{
               circleColor: ['get', 'color'],
               circleRadius: [
                 'case',
                 ['==', ['get', 'isSelected'], 1],
-                9,
-                6.5,
+                9.5,
+                7,
               ],
-              circleStrokeWidth: 1.8,
+              circleStrokeWidth: 2,
               circleStrokeColor: '#FFFFFF',
-              circleOpacity: 0.95,
+              circleOpacity: 0.98,
             }}
           />
           <Mapbox.SymbolLayer
             id="airportFloorSpotsLabels"
-            minZoomLevel={15.6}
+            slot="top"
+            minZoomLevel={14.5}
             style={{
               textField: ['get', 'name'],
-              textSize: 11,
+              symbolSortKey: ['get', 'sortKey'],
+              textSize: 11.5,
               textFont: ['DIN Pro Bold', 'Arial Unicode MS Bold'],
-              textOffset: [0, 1.35],
+              textOffset: [0, 1.3],
               textAnchor: 'top',
               textMaxWidth: 10,
-              textColor: isDark ? '#F8FAFC' : '#0F172A',
-              textHaloColor: isDark ? 'rgba(6, 7, 11, 0.92)' : 'rgba(255, 255, 255, 0.94)',
-              textHaloWidth: 1.4,
+              textColor: isDark ? '#FFFFFF' : '#0F172A',
+              textHaloColor: isDark ? 'rgba(6, 7, 11, 0.95)' : 'rgba(255, 255, 255, 0.95)',
+              textHaloWidth: 1.6,
               textAllowOverlap: false,
+              textPadding: 2,
             }}
           />
         </Mapbox.ShapeSource>
