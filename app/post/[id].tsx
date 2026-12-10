@@ -27,6 +27,7 @@ import { useAuth } from '../../src/context/AuthContext';
 import { useProfile } from '../../src/context/ProfileContext';
 import { AppSyncService } from '../../src/services/AppSyncService';
 import { CommunityService } from '../../src/services/CommunityService';
+import { VentVideoPlayer } from '../../src/components/VentVideoPlayer';
 import { Post, PostCategory, PostComment } from '../../src/types/community';
 
 const VENT_RED = '#FF2F3A';
@@ -122,7 +123,7 @@ export default function PostDetailScreen() {
       setEditTitle(detail?.title || '');
       setEditContent(detail?.content || '');
 
-      if (detail) {
+      if (detail && detail.category !== PostCategory.VENT) {
         const threadComments = await CommunityService.getComments(id);
         if (!active) return;
         setComments(
@@ -202,7 +203,7 @@ export default function PostDetailScreen() {
   };
 
   const handleSendComment = async () => {
-    if (!post || !newComment.trim()) return;
+    if (!post || !newComment.trim() || post.category === PostCategory.VENT) return;
 
     const filterResult = ContentFilterService.checkContent(newComment);
     if (!filterResult.isClean) {
@@ -550,7 +551,7 @@ export default function PostDetailScreen() {
 
         <View style={styles.headerCenter}>
           {isVent ? <Ionicons name="flame" size={16} color={VENT_RED} /> : null}
-          <Text style={styles.headerTitle}>{isVent ? 'Vent Thread' : 'Crew Thread'}</Text>
+          <Text style={styles.headerTitle}>{isVent ? 'Vent Room' : 'Crew Thread'}</Text>
         </View>
 
         <View style={styles.headerActions}>
@@ -663,7 +664,16 @@ export default function PostDetailScreen() {
               </>
             )}
 
-            {post.imageUrl ? (
+            {post.videoUrl ? (
+              <View style={styles.mediaWrap}>
+                <VentVideoPlayer
+                  uri={post.videoUrl}
+                  durationSec={post.videoDurationSec}
+                  autoPlay
+                  showNativeControls
+                />
+              </View>
+            ) : post.imageUrl ? (
               <View style={styles.mediaWrap}>
                 <Image source={{ uri: post.imageUrl }} style={styles.mediaImage} resizeMode="cover" />
               </View>
@@ -719,15 +729,17 @@ export default function PostDetailScreen() {
                 </Text>
               </TouchableOpacity>
 
-              <TouchableOpacity
-                style={styles.interactionPill}
-                onPress={() => inputRef.current?.focus()}
-              >
-                <Ionicons name="chatbubble-outline" size={16} color={theme.colors.textMuted} />
-                <Text style={styles.interactionText}>
-                  {comments.length} {comments.length === 1 ? 'Reply' : 'Replies'}
-                </Text>
-              </TouchableOpacity>
+              {!isVent ? (
+                <TouchableOpacity
+                  style={styles.interactionPill}
+                  onPress={() => inputRef.current?.focus()}
+                >
+                  <Ionicons name="chatbubble-outline" size={16} color={theme.colors.textMuted} />
+                  <Text style={styles.interactionText}>
+                    {comments.length} {comments.length === 1 ? 'Reply' : 'Replies'}
+                  </Text>
+                </TouchableOpacity>
+              ) : null}
 
               <TouchableOpacity style={styles.interactionPill} onPress={() => void handleSharePost()}>
                 <Ionicons name="share-outline" size={17} color={theme.colors.textMuted} />
@@ -736,140 +748,119 @@ export default function PostDetailScreen() {
             </View>
           </View>
 
-          {/* Privacy Banner for Vent Threads */}
           {isVent ? (
             <View style={styles.ventPrivacyBanner}>
-              <Ionicons name="eye-off-outline" size={15} color={VENT_CORAL} />
+              <Ionicons name="flame-outline" size={17} color={VENT_CORAL} />
               <Text style={styles.ventPrivacyText}>
-                Vent Room replies display as Anonymous Crew · zero-tolerance moderation active.
+                Zero-Judgment Vent Room — no public comments and no downvotes. Only crew upvotes (🔥) to show you are not alone.
               </Text>
             </View>
-          ) : null}
-
-          {/* Replies / Comments Thread */}
-          <View style={styles.commentsSection}>
-            <View style={styles.commentsHeaderRow}>
-              <Text style={styles.commentsTitle}>
-                Crew Replies ({comments.length})
-              </Text>
-            </View>
-
-            {comments.length > 0 ? (
-              <View style={styles.repliesList}>
-                {comments.map((comment, idx) => {
-                  const isOp = comment.authorId === post.authorId;
-                  const isOwn = comment.authorId === user?.id;
-                  const displayName = isVent ? 'Anonymous Crew' : comment.authorName;
-
-                  return (
-                    <View key={comment.id} style={styles.replyRow}>
-                      {/* Left Thread Avatar & Vertical Rail */}
-                      <View style={styles.replyRailCol}>
-                        <View style={[styles.replyAvatar, isVent && styles.replyAvatarVent]}>
-                          <Ionicons
-                            name={isVent ? 'eye-off' : 'person'}
-                            size={13}
-                            color={isVent ? VENT_CORAL : theme.colors.accent}
-                          />
-                        </View>
-                        {idx < comments.length - 1 ? <View style={styles.replyRailLine} /> : null}
-                      </View>
-
-                      <View style={styles.commentBubble}>
-                        <View style={styles.commentHeader}>
-                          <View style={styles.commentAuthorRow}>
-                            <Text style={styles.commentAuthor}>{displayName}</Text>
-                            {isOp ? (
-                              <View style={[styles.opBadge, isVent && styles.opBadgeVent]}>
-                                <Text style={[styles.opBadgeText, isVent && styles.opBadgeTextVent]}>
-                                  OP
-                                </Text>
-                              </View>
-                            ) : null}
-                            <Text style={styles.commentTime}>
-                              · {formatDistanceToNow(new Date(comment.createdAt), { addSuffix: true })}
-                            </Text>
-                          </View>
-
-                          {isOwn ? (
-                            <TouchableOpacity
-                              onPress={() => handleDeleteComment(comment)}
-                              style={styles.commentAction}
-                            >
-                              <Ionicons name="trash-outline" size={13} color={theme.colors.error} />
-                            </TouchableOpacity>
-                          ) : (
-                            <TouchableOpacity
-                              onPress={() => handleCommentOptions(comment, isVent)}
-                              style={styles.commentMoreBtn}
-                              hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-                            >
-                              <Ionicons name="ellipsis-horizontal" size={16} color={theme.colors.textMuted} />
-                            </TouchableOpacity>
-                          )}
-                        </View>
-                        <Text style={styles.commentText}>{comment.content}</Text>
-                      </View>
-                    </View>
-                  );
-                })}
-              </View>
-            ) : (
-              <View style={styles.emptyComments}>
-                <Ionicons
-                  name="chatbubbles-outline"
-                  size={24}
-                  color={isVent ? VENT_CORAL : theme.colors.textMuted}
-                />
-                <Text style={styles.emptyCommentsTitle}>No replies yet</Text>
-                <Text style={styles.emptyCommentsText}>
-                  {isVent
-                    ? 'Be the first crew member to back them up anonymously.'
-                    : 'Start the conversation below.'}
+          ) : (
+            <View style={styles.commentsSection}>
+              <View style={styles.commentsHeaderRow}>
+                <Text style={styles.commentsTitle}>
+                  Crew Replies ({comments.length})
                 </Text>
               </View>
-            )}
-          </View>
+
+              {comments.length > 0 ? (
+                <View style={styles.repliesList}>
+                  {comments.map((comment, idx) => {
+                    const isOp = comment.authorId === post.authorId;
+                    const isOwn = comment.authorId === user?.id;
+
+                    return (
+                      <View key={comment.id} style={styles.replyRow}>
+                        <View style={styles.replyRailCol}>
+                          <View style={styles.replyAvatar}>
+                            <Ionicons name="person" size={13} color={theme.colors.accent} />
+                          </View>
+                          {idx < comments.length - 1 ? <View style={styles.replyRailLine} /> : null}
+                        </View>
+
+                        <View style={styles.commentBubble}>
+                          <View style={styles.commentHeader}>
+                            <View style={styles.commentAuthorRow}>
+                              <Text style={styles.commentAuthor}>{comment.authorName}</Text>
+                              {isOp ? (
+                                <View style={styles.opBadge}>
+                                  <Text style={styles.opBadgeText}>OP</Text>
+                                </View>
+                              ) : null}
+                              <Text style={styles.commentTime}>
+                                · {formatDistanceToNow(new Date(comment.createdAt), { addSuffix: true })}
+                              </Text>
+                            </View>
+
+                            {isOwn ? (
+                              <TouchableOpacity
+                                onPress={() => handleDeleteComment(comment)}
+                                style={styles.commentAction}
+                              >
+                                <Ionicons name="trash-outline" size={13} color={theme.colors.error} />
+                              </TouchableOpacity>
+                            ) : (
+                              <TouchableOpacity
+                                onPress={() => handleCommentOptions(comment, false)}
+                                style={styles.commentMoreBtn}
+                                hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                              >
+                                <Ionicons name="ellipsis-horizontal" size={16} color={theme.colors.textMuted} />
+                              </TouchableOpacity>
+                            )}
+                          </View>
+                          <Text style={styles.commentText}>{comment.content}</Text>
+                        </View>
+                      </View>
+                    );
+                  })}
+                </View>
+              ) : (
+                <View style={styles.emptyComments}>
+                  <Ionicons name="chatbubbles-outline" size={24} color={theme.colors.textMuted} />
+                  <Text style={styles.emptyCommentsTitle}>No replies yet</Text>
+                  <Text style={styles.emptyCommentsText}>Start the conversation below.</Text>
+                </View>
+              )}
+            </View>
+          )}
         </ScrollView>
 
-        {/* Sleek Liquid Glass Reply Composer */}
-        <View style={styles.inputContainer}>
-          {Platform.OS === 'ios' ? (
-            <BlurView intensity={70} tint={isDark ? 'dark' : 'light'} style={StyleSheet.absoluteFill} />
-          ) : null}
-          <TextInput
-            ref={inputRef}
-            style={styles.input}
-            placeholder={
-              !profile.verifiedCrew
-                ? 'Crew verification required to reply'
-                : isVent
-                  ? 'Reply anonymously as Crew...'
-                  : 'Add a crew reply...'
-            }
-            placeholderTextColor={theme.colors.textMuted}
-            value={newComment}
-            onChangeText={setNewComment}
-            editable={profile.verifiedCrew && !isSubmittingComment}
-            multiline
-            maxLength={600}
-          />
-          <TouchableOpacity
-            style={[
-              styles.sendBtn,
-              { backgroundColor: accentColor },
-              (!newComment.trim() || !profile.verifiedCrew || isSubmittingComment) && styles.sendBtnDisabled,
-            ]}
-            onPress={() => void handleSendComment()}
-            disabled={!newComment.trim() || !profile.verifiedCrew || isSubmittingComment}
-          >
-            {isSubmittingComment ? (
-              <ActivityIndicator size="small" color="#FFFFFF" />
-            ) : (
-              <Ionicons name="arrow-up" size={20} color="#FFFFFF" />
-            )}
-          </TouchableOpacity>
-        </View>
+        {!isVent ? (
+          <View style={styles.inputContainer}>
+            {Platform.OS === 'ios' ? (
+              <BlurView intensity={70} tint={isDark ? 'dark' : 'light'} style={StyleSheet.absoluteFill} />
+            ) : null}
+            <TextInput
+              ref={inputRef}
+              style={styles.input}
+              placeholder={
+                profile.verifiedCrew ? 'Add a crew reply...' : 'Crew verification required to reply'
+              }
+              placeholderTextColor={theme.colors.textMuted}
+              value={newComment}
+              onChangeText={setNewComment}
+              editable={profile.verifiedCrew && !isSubmittingComment}
+              multiline
+              maxLength={600}
+            />
+            <TouchableOpacity
+              style={[
+                styles.sendBtn,
+                { backgroundColor: accentColor },
+                (!newComment.trim() || !profile.verifiedCrew || isSubmittingComment) && styles.sendBtnDisabled,
+              ]}
+              onPress={() => void handleSendComment()}
+              disabled={!newComment.trim() || !profile.verifiedCrew || isSubmittingComment}
+            >
+              {isSubmittingComment ? (
+                <ActivityIndicator size="small" color="#FFFFFF" />
+              ) : (
+                <Ionicons name="arrow-up" size={20} color="#FFFFFF" />
+              )}
+            </TouchableOpacity>
+          </View>
+        ) : null}
       </KeyboardAvoidingView>
     </SafeAreaView>
   );

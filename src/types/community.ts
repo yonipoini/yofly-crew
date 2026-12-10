@@ -19,6 +19,8 @@ export interface Post {
   title: string;
   content: string;
   imageUrl?: string;
+  videoUrl?: string;
+  videoDurationSec?: number;
   authorAvatar?: string;
   upvotes: number;
   commentCount: number;
@@ -37,6 +39,8 @@ export interface CreateCommunityPostInput {
   topicTags?: string[];
   postScope?: 'GLOBAL' | 'LOCAL' | 'BASE' | 'TRIP';
   imageUrl?: string;
+  videoUrl?: string;
+  videoDurationSec?: number;
 }
 
 export interface PostComment {

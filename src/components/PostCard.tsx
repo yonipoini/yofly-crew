@@ -6,6 +6,7 @@ import { Post, PostCategory } from '../types/community';
 import { formatDistanceToNow } from 'date-fns';
 import { supabase } from '../lib/supabase';
 import { ModerationService } from '../services/ModerationService';
+import { VentVideoPlayer } from './VentVideoPlayer';
 
 interface PostCardProps {
   post: Post;
@@ -224,7 +225,11 @@ export const PostCard: React.FC<PostCardProps> = ({
         </View>
       ) : null}
 
-      {post.imageUrl ? (
+      {post.videoUrl ? (
+        <View style={styles.imagePlaceholder}>
+          <VentVideoPlayer uri={post.videoUrl} durationSec={post.videoDurationSec} />
+        </View>
+      ) : post.imageUrl ? (
         <View style={styles.imagePlaceholder}>
           <Image source={{ uri: post.imageUrl }} style={styles.postImage} resizeMode="cover" />
         </View>
@@ -246,10 +251,12 @@ export const PostCard: React.FC<PostCardProps> = ({
             </Text>
           </TouchableOpacity>
 
-          <TouchableOpacity style={styles.interactionBtn} onPress={onPress}>
-            <Ionicons name="chatbubble-outline" size={18} color={theme.colors.textMuted} />
-            <Text style={styles.interactionText}>{post.commentCount}</Text>
-          </TouchableOpacity>
+          {post.category !== PostCategory.VENT ? (
+            <TouchableOpacity style={styles.interactionBtn} onPress={onPress}>
+              <Ionicons name="chatbubble-outline" size={18} color={theme.colors.textMuted} />
+              <Text style={styles.interactionText}>{post.commentCount}</Text>
+            </TouchableOpacity>
+          ) : null}
         </View>
 
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>

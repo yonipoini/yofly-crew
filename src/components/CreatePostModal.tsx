@@ -5,6 +5,9 @@ import * as ImagePicker from 'expo-image-picker';
 import { AppTheme, useTheme } from '../theme/theme';
 import { PostCategory } from '../types/community';
 import { ContentFilterService } from '../services/ContentFilterService';
+import { VentVideoPlayer } from './VentVideoPlayer';
+
+const MAX_VENT_VIDEO_SECONDS = 5;
 
 interface CreatePostModalProps {
   visible: boolean;
@@ -25,7 +28,9 @@ interface CreatePostModalProps {
     isAnonymous: boolean,
     airportCode?: string,
     topicTags?: string[],
-    photoUri?: string | null
+    photoUri?: string | null,
+    videoUri?: string | null,
+    videoDurationSec?: number
   ) => void;
 }
 
@@ -57,6 +62,8 @@ export const CreatePostModal: React.FC<CreatePostModalProps> = ({
   const [airportTag, setAirportTag] = useState('');
   const [topicTags, setTopicTags] = useState<string[]>([]);
   const [photoUri, setPhotoUri] = useState<string | null>(null);
+  const [videoUri, setVideoUri] = useState<string | null>(null);
+  const [videoDurationSec, setVideoDurationSec] = useState<number | undefined>(undefined);
   const isVentPost = category === PostCategory.VENT;
   const visibleCategories = allowedCategories?.length
     ? CATEGORIES.filter((cat) => allowedCategories.includes(cat.type))
@@ -75,6 +82,8 @@ export const CreatePostModal: React.FC<CreatePostModalProps> = ({
     setAirportTag(initialAirportTag);
     setTopicTags(initialTopicTags);
     setPhotoUri(null);
+    setVideoUri(null);
+    setVideoDurationSec(undefined);
   }, [initialAirportTag, initialTopicTags, normalizedInitialCategory, visible]);
 
   const toggleTopicTag = (tag: string) => {
@@ -91,14 +100,80 @@ export const CreatePostModal: React.FC<CreatePostModalProps> = ({
     }
 
     const result = await ImagePicker.launchImageLibraryAsync({
-      mediaTypes: ImagePicker.MediaTypeOptions.Images,
+      mediaTypes: ['images'],
       allowsEditing: true,
-      quality: 0.7,
+      quality: 0.72,
     });
 
     if (!result.canceled && result.assets && result.assets.length > 0) {
+      setVideoUri(null);
+      setVideoDurationSec(undefined);
       setPhotoUri(result.assets[0].uri);
     }
+  };
+
+  const handleVideoAsset = (asset: ImagePicker.ImagePickerAsset) => {
+    const durationMs = typeof asset.duration === 'number' ? asset.duration : 0;
+    const durationSec = durationMs > 0 ? durationMs / 1000 : MAX_VENT_VIDEO_SECONDS;
+
+    // Allow tiny 1s tolerance for OS trimmer rounding, enforce 5-second vent clip cap
+    if (durationMs > (MAX_VENT_VIDEO_SECONDS + 1) * 1000) {
+      Alert.alert(
+        '5-Second Clip Limit',
+        `That video is ${Math.round(durationSec)}s long. Please trim it to ${MAX_VENT_VIDEO_SECONDS} seconds or under before attaching.`
+      );
+      return;
+    }
+
+    setPhotoUri(null);
+    setVideoUri(asset.uri);
+    setVideoDurationSec(Math.min(MAX_VENT_VIDEO_SECONDS, Math.max(1, Math.round(durationSec))));
+  };
+
+  const handlePickShortVideo = async () => {
+    const pickFromLibrary = async () => {
+      const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
+      if (!perm.granted) {
+        Alert.alert('Permission Required', 'YoFly Crew needs media library access to attach a 5-second video.');
+        return;
+      }
+      const result = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ['videos'],
+        allowsEditing: true,
+        videoMaxDuration: MAX_VENT_VIDEO_SECONDS,
+        videoExportPreset: ImagePicker.VideoExportPreset.H264_1280x720,
+      });
+      if (!result.canceled && result.assets?.[0]) {
+        handleVideoAsset(result.assets[0]);
+      }
+    };
+
+    const recordWithCamera = async () => {
+      const perm = await ImagePicker.requestCameraPermissionsAsync();
+      if (!perm.granted) {
+        Alert.alert('Camera Permission Required', 'YoFly Crew needs camera access to record a 5-second clip.');
+        return;
+      }
+      const result = await ImagePicker.launchCameraAsync({
+        mediaTypes: ['videos'],
+        allowsEditing: true,
+        videoMaxDuration: MAX_VENT_VIDEO_SECONDS,
+        videoExportPreset: ImagePicker.VideoExportPreset.H264_1280x720,
+      });
+      if (!result.canceled && result.assets?.[0]) {
+        handleVideoAsset(result.assets[0]);
+      }
+    };
+
+    Alert.alert(
+      'Add 5-Second Clip',
+      'Record a quick 5-second clip or choose & trim a video from your library.',
+      [
+        { text: 'Choose from Library', onPress: () => void pickFromLibrary() },
+        { text: 'Record 5s Video', onPress: () => void recordWithCamera() },
+        { text: 'Cancel', style: 'cancel' },
+      ]
+    );
   };
 
   const handleSubmit = () => {
@@ -122,12 +197,24 @@ export const CreatePostModal: React.FC<CreatePostModalProps> = ({
         ? `${content.trim()}\n\n${structuredTags.join(' ')}`
         : content.trim();
 
-      onPost(title, nextContent, category, isAnonymous, normalizedAirport || undefined, topicTags, photoUri);
+      onPost(
+        title,
+        nextContent,
+        category,
+        isAnonymous,
+        normalizedAirport || undefined,
+        topicTags,
+        photoUri,
+        videoUri,
+        videoDurationSec
+      );
       setTitle('');
       setContent('');
       setAirportTag('');
       setTopicTags([]);
       setPhotoUri(null);
+      setVideoUri(null);
+      setVideoDurationSec(undefined);
       onClose();
     }
   };
@@ -184,9 +271,9 @@ export const CreatePostModal: React.FC<CreatePostModalProps> = ({
               <View style={styles.ventContextCard}>
                 <Ionicons name="flame-outline" size={18} color={theme.colors.error} />
                 <View style={styles.ventContextCopy}>
-                  <Text style={styles.ventContextTitle}>Venting Room selected</Text>
+                  <Text style={styles.ventContextTitle}>Zero-Judgment Vent Room</Text>
                   <Text style={styles.ventContextText}>
-                    This post will stay in the Vent room and anonymous posting starts on by default.
+                    Anonymous by default · no public comments, upvotes only. Attach a photo or 5-second clip if you want.
                   </Text>
                 </View>
               </View>
@@ -312,7 +399,24 @@ export const CreatePostModal: React.FC<CreatePostModalProps> = ({
             </View>
 
             <View style={{ marginBottom: theme.spacing.md }}>
-              {photoUri ? (
+              {videoUri ? (
+                <View style={styles.videoPreviewWrap}>
+                  <VentVideoPlayer
+                    uri={videoUri}
+                    durationSec={videoDurationSec}
+                    autoPlay
+                  />
+                  <TouchableOpacity
+                    style={styles.removeMediaBadge}
+                    onPress={() => {
+                      setVideoUri(null);
+                      setVideoDurationSec(undefined);
+                    }}
+                  >
+                    <Ionicons name="close-circle" size={24} color="#FF2F3A" />
+                  </TouchableOpacity>
+                </View>
+              ) : photoUri ? (
                 <View style={styles.imagePreviewContainer}>
                   <Image source={{ uri: photoUri }} style={styles.imagePreview} />
                   <TouchableOpacity style={styles.removeImageBtn} onPress={() => setPhotoUri(null)}>
@@ -320,10 +424,19 @@ export const CreatePostModal: React.FC<CreatePostModalProps> = ({
                   </TouchableOpacity>
                 </View>
               ) : (
-                <TouchableOpacity style={styles.mediaBtn} onPress={handlePickPhoto}>
-                  <Ionicons name="image-outline" size={24} color={theme.colors.accent} />
-                  <Text style={styles.mediaBtnText}>Add Photo</Text>
-                </TouchableOpacity>
+                <View style={styles.mediaActionsRow}>
+                  <TouchableOpacity style={[styles.mediaBtn, { flex: 1 }]} onPress={handlePickPhoto}>
+                    <Ionicons name="image-outline" size={20} color={theme.colors.accent} />
+                    <Text style={styles.mediaBtnText}>Add Photo</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    style={[styles.mediaBtn, styles.mediaBtnVideo, { flex: 1 }]}
+                    onPress={handlePickShortVideo}
+                  >
+                    <Ionicons name="videocam-outline" size={20} color="#FF2F3A" />
+                    <Text style={[styles.mediaBtnText, { color: '#FF2F3A' }]}>5s Video</Text>
+                  </TouchableOpacity>
+                </View>
               )}
             </View>
 
@@ -522,21 +635,43 @@ const createStyles = (theme: AppTheme) => StyleSheet.create({
     color: theme.colors.textMuted,
     fontSize: 12,
   },
+  mediaActionsRow: {
+    flexDirection: 'row',
+    gap: 10,
+  },
   mediaBtn: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 10,
+    gap: 8,
     backgroundColor: theme.colors.accent + '0D',
-    padding: theme.spacing.md,
+    paddingVertical: 13,
+    paddingHorizontal: 12,
     borderRadius: theme.roundness.md,
     borderWidth: 1,
     borderStyle: 'dashed',
     borderColor: theme.colors.accent + '33',
     justifyContent: 'center',
   },
+  mediaBtnVideo: {
+    backgroundColor: 'rgba(255, 47, 58, 0.08)',
+    borderColor: 'rgba(255, 47, 58, 0.35)',
+  },
   mediaBtnText: {
     color: theme.colors.accent,
     fontWeight: 'bold',
+    fontSize: 13.5,
+  },
+  videoPreviewWrap: {
+    position: 'relative',
+    borderRadius: theme.roundness.md,
+    overflow: 'hidden',
+  },
+  removeMediaBadge: {
+    position: 'absolute',
+    top: 8,
+    right: 8,
+    backgroundColor: 'rgba(10, 11, 18, 0.72)',
+    borderRadius: 14,
   },
   imagePreviewContainer: {
     position: 'relative',

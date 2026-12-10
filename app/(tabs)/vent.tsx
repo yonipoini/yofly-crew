@@ -27,6 +27,7 @@ import { CommunityService } from '../../src/services/CommunityService';
 import { ChatMediaService } from '../../src/services/ChatMediaService';
 import { CrewLockBanner } from '../../src/components/CrewLockBanner';
 import { CreatePostModal } from '../../src/components/CreatePostModal';
+import { VentVideoPlayer } from '../../src/components/VentVideoPlayer';
 import { Post, PostCategory } from '../../src/types/community';
 import { ModerationService } from '../../src/services/ModerationService';
 
@@ -143,7 +144,7 @@ export default function VentRoomScreen() {
     } else if (activeTab === 'HOT') {
       list.sort(
         (a, b) =>
-          b.upvotes + b.commentCount * 2 - (a.upvotes + a.commentCount * 2) ||
+          b.upvotes - a.upvotes ||
           new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
       );
     }
@@ -182,15 +183,31 @@ export default function VentRoomScreen() {
     isAnonymous: boolean,
     airportCode?: string,
     topicTags?: string[],
-    photoUri?: string | null
+    photoUri?: string | null,
+    videoUri?: string | null,
+    videoDurationSec?: number
   ) => {
     try {
       let finalPhotoPath = undefined;
+      let finalVideoPath = undefined;
+
       if (photoUri && user?.id) {
         try {
-          finalPhotoPath = await ChatMediaService.uploadAttachment(user.id, photoUri);
+          finalPhotoPath = await ChatMediaService.uploadAttachment(user.id, photoUri, 'image');
         } catch (uploadErr) {
-          console.warn('Failed to upload attachment:', uploadErr);
+          console.warn('Failed to upload photo attachment:', uploadErr);
+        }
+      }
+
+      if (videoUri && user?.id) {
+        try {
+          finalVideoPath = await ChatMediaService.uploadAttachment(user.id, videoUri, 'video');
+        } catch (uploadErr) {
+          console.warn('Failed to upload 5s video attachment:', uploadErr);
+          Alert.alert(
+            'Video Upload Notice',
+            'Your vent was posted, but video storage is still being enabled on the server. Photo attachments are live right away.'
+          );
         }
       }
 
@@ -203,6 +220,8 @@ export default function VentRoomScreen() {
         topicTags,
         postScope: airportCode ? 'LOCAL' : 'GLOBAL',
         imageUrl: finalPhotoPath,
+        videoUrl: finalVideoPath,
+        videoDurationSec: finalVideoPath ? videoDurationSec : undefined,
       });
       setPosts((prev) => [newPost, ...prev]);
       setIsModalVisible(false);
@@ -396,7 +415,7 @@ export default function VentRoomScreen() {
 
   const renderSocialVentCard = (post: Post, isDeck = false) => {
     const tags = extractTags(post);
-    const isHot = post.upvotes >= 5 || post.commentCount >= 3;
+    const isHot = post.upvotes >= 5;
     const isAnon = post.isAnonymous !== false;
     const authorLabel = isAnon ? 'Anonymous Crew' : post.authorName;
     const subtitleLabel = isAnon ? 'Verified Crew · Vent Room' : getRoleLabel(post.authorRole);
@@ -469,12 +488,20 @@ export default function VentRoomScreen() {
             {renderStyledBody(post.content)}
           </Text>
           {!isDeck && cleanBody.length > 220 ? (
-            <Text style={styles.readMoreLink}>Read full vent & replies →</Text>
+            <Text style={styles.readMoreLink}>Read full vent →</Text>
           ) : null}
         </View>
 
-        {/* Real Attached Image Preview */}
-        {post.imageUrl ? (
+        {/* Real Photo or 5-Second Video Clip */}
+        {post.videoUrl ? (
+          <View style={styles.mediaWrap}>
+            <VentVideoPlayer
+              uri={post.videoUrl}
+              durationSec={post.videoDurationSec}
+              autoPlay={isDeck}
+            />
+          </View>
+        ) : post.imageUrl ? (
           <View style={styles.mediaWrap}>
             <Image source={{ uri: post.imageUrl }} style={styles.mediaImage} resizeMode="cover" />
           </View>
@@ -503,7 +530,7 @@ export default function VentRoomScreen() {
           </View>
         ) : null}
 
-        {/* Modern Social Engagement Action Bar */}
+        {/* Zero-Judgment Upvote-Only Action Bar (No Comments, No Downvotes) */}
         <View style={styles.actionBar}>
           <View style={styles.actionBarLeft}>
             <TouchableOpacity
@@ -517,18 +544,9 @@ export default function VentRoomScreen() {
                 color={post.isUpvoted ? VENT_RED : theme.colors.textMuted}
               />
               <Text style={[styles.actionPillText, post.isUpvoted && styles.actionPillTextFlame]}>
-                {post.upvotes > 0 ? post.upvotes : 'Feel this'}
-              </Text>
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              style={styles.actionPill}
-              onPress={() => openVentThread(post)}
-              activeOpacity={0.75}
-            >
-              <Ionicons name="chatbubble-outline" size={15.5} color={theme.colors.textMuted} />
-              <Text style={styles.actionPillText}>
-                {post.commentCount > 0 ? post.commentCount : 'Reply'}
+                {post.upvotes > 0
+                  ? `${post.upvotes} ${post.isUpvoted ? 'Felt' : 'Feel this'}`
+                  : 'Feel this'}
               </Text>
             </TouchableOpacity>
 
@@ -542,24 +560,26 @@ export default function VentRoomScreen() {
             </TouchableOpacity>
           </View>
 
-          <TouchableOpacity
-            style={[styles.bookmarkBtn, post.isSaved && styles.bookmarkBtnActive]}
-            onPress={() => void handleToggleSave(post)}
-            activeOpacity={0.75}
-            hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-          >
-            <Ionicons
-              name={post.isSaved ? 'bookmark' : 'bookmark-outline'}
-              size={17}
-              color={post.isSaved ? theme.colors.accent : theme.colors.textMuted}
-            />
-          </TouchableOpacity>
+          <View style={styles.actionBarRight}>
+            <TouchableOpacity
+              style={[styles.bookmarkBtn, post.isSaved && styles.bookmarkBtnActive]}
+              onPress={() => void handleToggleSave(post)}
+              activeOpacity={0.75}
+              hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+            >
+              <Ionicons
+                name={post.isSaved ? 'bookmark' : 'bookmark-outline'}
+                size={17}
+                color={post.isSaved ? theme.colors.accent : theme.colors.textMuted}
+              />
+            </TouchableOpacity>
+          </View>
         </View>
 
         {isDeck ? (
           <View style={styles.deckTapHint}>
-            <Ionicons name="chatbubbles-outline" size={13} color={theme.colors.textMuted} />
-            <Text style={styles.deckTapHintText}>Tap card to read full thread & crew replies</Text>
+            <Ionicons name="expand-outline" size={13} color={theme.colors.textMuted} />
+            <Text style={styles.deckTapHintText}>Tap card to read full vent</Text>
           </View>
         ) : null}
       </TouchableOpacity>
@@ -727,14 +747,19 @@ export default function VentRoomScreen() {
             </View>
             <View style={styles.quickComposerCopy}>
               <Text style={styles.quickComposerPrompt}>
-                Rough leg, crew scheduling, or wild passenger?
+                Rough leg, scheduling, or wild passenger?
               </Text>
               <Text style={styles.quickComposerSub}>
-                Drop an anonymous vent · verified crew only
+                No comments, upvotes only · add photo or 5s clip
               </Text>
             </View>
-            <View style={styles.quickComposerBtn}>
-              <Ionicons name="create-outline" size={16} color={VENT_RED} />
+            <View style={styles.quickComposerIcons}>
+              <View style={styles.quickComposerBtn}>
+                <Ionicons name="image-outline" size={15} color={theme.colors.accent} />
+              </View>
+              <View style={styles.quickComposerBtn}>
+                <Ionicons name="videocam-outline" size={15} color={VENT_RED} />
+              </View>
             </View>
           </TouchableOpacity>
         )}
@@ -784,10 +809,8 @@ export default function VentRoomScreen() {
                     onPress={() => openVentThread(activeDeckPost)}
                     activeOpacity={0.85}
                   >
-                    <Ionicons name="chatbubbles" size={15} color="#FFFFFF" />
-                    <Text style={styles.deckOpenThreadText}>
-                      Open Thread{activeDeckPost.commentCount > 0 ? ` (${activeDeckPost.commentCount})` : ''}
-                    </Text>
+                    <Ionicons name="expand-outline" size={15} color="#FFFFFF" />
+                    <Text style={styles.deckOpenThreadText}>View Full Vent</Text>
                   </TouchableOpacity>
                 ) : null}
 
@@ -1083,11 +1106,16 @@ const createStyles = (theme: AppTheme, isDark = true) =>
       fontSize: 11.5,
       fontWeight: '600',
     },
+    quickComposerIcons: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 6,
+    },
     quickComposerBtn: {
-      width: 34,
-      height: 34,
-      borderRadius: 17,
-      backgroundColor: 'rgba(255, 47, 58, 0.14)',
+      width: 32,
+      height: 32,
+      borderRadius: 16,
+      backgroundColor: isDark ? 'rgba(255, 255, 255, 0.07)' : 'rgba(15, 23, 42, 0.06)',
       alignItems: 'center',
       justifyContent: 'center',
     },
@@ -1306,6 +1334,11 @@ const createStyles = (theme: AppTheme, isDark = true) =>
       flexDirection: 'row',
       alignItems: 'center',
       gap: 8,
+    },
+    actionBarRight: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 6,
     },
     actionPill: {
       flexDirection: 'row',

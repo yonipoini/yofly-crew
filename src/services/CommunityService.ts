@@ -62,6 +62,14 @@ const mapPostRow = (
     typeof row.metadata?.imageUrl === 'string' && row.metadata.imageUrl.trim().length > 0
       ? row.metadata.imageUrl
       : undefined,
+  videoUrl:
+    typeof row.metadata?.videoUrl === 'string' && row.metadata.videoUrl.trim().length > 0
+      ? row.metadata.videoUrl
+      : undefined,
+  videoDurationSec:
+    typeof row.metadata?.videoDurationSec === 'number'
+      ? row.metadata.videoDurationSec
+      : undefined,
   authorId: row.author_id,
   authorName: row.is_anonymous ? 'Anonymous Crew' : row.profiles?.full_name || 'Crew Member',
   authorRole: row.is_anonymous ? 'GROUND' : normalizeRole(row.profiles?.role),
@@ -165,9 +173,17 @@ export const CommunityService = {
 
     const posts = ((data || []) as PostRow[]).map((row) => mapPostRow(row, viewerState));
     return Promise.all(
-      posts.map(async (p) =>
-        p.imageUrl ? { ...p, imageUrl: await ChatMediaService.resolveAttachmentUrl(p.imageUrl) } : p
-      )
+      posts.map(async (p) => {
+        const [resolvedImage, resolvedVideo] = await Promise.all([
+          p.imageUrl ? ChatMediaService.resolveAttachmentUrl(p.imageUrl) : Promise.resolve(undefined),
+          p.videoUrl ? ChatMediaService.resolveAttachmentUrl(p.videoUrl) : Promise.resolve(undefined),
+        ]);
+        return {
+          ...p,
+          imageUrl: resolvedImage,
+          videoUrl: resolvedVideo,
+        };
+      })
     );
   },
 
@@ -202,6 +218,9 @@ export const CommunityService = {
     const mapped = mapPostRow(data as PostRow, viewerState);
     if (mapped.imageUrl) {
       mapped.imageUrl = await ChatMediaService.resolveAttachmentUrl(mapped.imageUrl);
+    }
+    if (mapped.videoUrl) {
+      mapped.videoUrl = await ChatMediaService.resolveAttachmentUrl(mapped.videoUrl);
     }
     return mapped;
   },
@@ -276,6 +295,10 @@ export const CommunityService = {
         source: 'crew-community',
         createdVia: 'mobile-composer',
         ...(post.imageUrl ? { imageUrl: post.imageUrl } : {}),
+        ...(post.videoUrl ? { videoUrl: post.videoUrl } : {}),
+        ...(typeof post.videoDurationSec === 'number'
+          ? { videoDurationSec: post.videoDurationSec }
+          : {}),
       },
     };
 
@@ -310,6 +333,9 @@ export const CommunityService = {
     });
     if (mapped.imageUrl) {
       mapped.imageUrl = await ChatMediaService.resolveAttachmentUrl(mapped.imageUrl);
+    }
+    if (mapped.videoUrl) {
+      mapped.videoUrl = await ChatMediaService.resolveAttachmentUrl(mapped.videoUrl);
     }
     return mapped;
   },
