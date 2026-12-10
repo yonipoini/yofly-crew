@@ -1,8 +1,13 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Alert,
+  Animated,
+  Dimensions,
+  Easing,
+  GestureResponderEvent,
   Image,
   Linking,
+  PanResponder,
   Platform,
   RefreshControl,
   ScrollView,
@@ -13,10 +18,11 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { BlurView } from 'expo-blur';
+import Svg, { Defs, LinearGradient, RadialGradient, Rect, Stop } from 'react-native-svg';
 import { useBottomTabBarHeight } from '@react-navigation/bottom-tabs';
-import { useFocusEffect, useRouter } from 'expo-router';
+import { useFocusEffect } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { formatDistanceToNow } from 'date-fns';
 import { AppTheme, useTheme } from '../../src/theme/theme';
@@ -25,17 +31,98 @@ import { useProfile } from '../../src/context/ProfileContext';
 import { AppSyncService } from '../../src/services/AppSyncService';
 import { CommunityService } from '../../src/services/CommunityService';
 import { ChatMediaService } from '../../src/services/ChatMediaService';
+import { VentFeedbackService } from '../../src/services/VentFeedbackService';
 import { CrewLockBanner } from '../../src/components/CrewLockBanner';
 import { CreatePostModal } from '../../src/components/CreatePostModal';
 import { VentVideoPlayer } from '../../src/components/VentVideoPlayer';
 import { Post, PostCategory } from '../../src/types/community';
 import { ModerationService } from '../../src/services/ModerationService';
 
+const { width: SCREEN_WIDTH, height: SCREEN_HEIGHT } = Dimensions.get('window');
 const VENT_RED = '#FF2F3A';
-const VENT_CORAL = '#FF6B72';
+const APP_STORE_URL = 'https://apps.apple.com/us/app/yofly-crew/id6783985686';
 
 type VentFilterTab = 'LATEST' | 'HOT' | 'SAVED';
-type VentViewMode = 'FEED' | 'DECK';
+
+interface VentMoodTheme {
+  id: string;
+  label: string;
+  emoji: string;
+  accent: string;
+  accentSoft: string;
+  gradStart: string;
+  gradEnd: string;
+}
+
+const VENT_MOODS: VentMoodTheme[] = [
+  {
+    id: 'meltdown',
+    label: 'Pressure Valve',
+    emoji: '🌋',
+    accent: '#FF3B4E',
+    accentSoft: 'rgba(255, 59, 78, 0.22)',
+    gradStart: '#2A101B',
+    gradEnd: '#14111E',
+  },
+  {
+    id: 'chaos',
+    label: 'Cabin Chaos',
+    emoji: '⚡',
+    accent: '#E040FB',
+    accentSoft: 'rgba(224, 64, 251, 0.2)',
+    gradStart: '#24112E',
+    gradEnd: '#121220',
+  },
+  {
+    id: 'sched',
+    label: 'Crew Sched',
+    emoji: '⏱️',
+    accent: '#FF9F1C',
+    accentSoft: 'rgba(255, 159, 28, 0.2)',
+    gradStart: '#291C0E',
+    gradEnd: '#14131E',
+  },
+  {
+    id: 'layover',
+    label: 'Layover Life',
+    emoji: '🌙',
+    accent: '#8B5CF6',
+    accentSoft: 'rgba(139, 92, 246, 0.22)',
+    gradStart: '#1A1332',
+    gradEnd: '#111221',
+  },
+  {
+    id: 'ramp',
+    label: 'Ramp & Gate',
+    emoji: '✈️',
+    accent: '#06B6D4',
+    accentSoft: 'rgba(6, 182, 212, 0.2)',
+    gradStart: '#0D242E',
+    gradEnd: '#101421',
+  },
+];
+
+const getVentMood = (post: Post): VentMoodTheme => {
+  const text = `${post.title} ${post.content} ${(post.topicTags || []).join(' ')}`.toLowerCase();
+  if (/delay|cancel|timeout|time out|stuck|meltdown|late|maintenance/.test(text)) return VENT_MOODS[0];
+  if (/pax|passenger|seat|call button|boarding|drunk|cabin|entitled|bag/.test(text)) return VENT_MOODS[1];
+  if (/sched|reserve|open time|turn|4am|report|leg|trip|commut/.test(text)) return VENT_MOODS[2];
+  if (/hotel|van|shuttle|layover|sleep|room|crash pad|catering/.test(text)) return VENT_MOODS[3];
+  if (/gate|ramp|tarmac|jetbridge|apu|ac |heat|tsa|kcm/.test(text)) return VENT_MOODS[4];
+  let hash = 0;
+  for (let i = 0; i < post.id.length; i += 1) {
+    hash = (hash * 31 + post.id.charCodeAt(i)) % VENT_MOODS.length;
+  }
+  return VENT_MOODS[Math.abs(hash) % VENT_MOODS.length];
+};
+
+const getHeatLevel = (upvotes: number): { label: string; pct: number; color: string } => {
+  if (upvotes >= 20) return { label: 'On Fire', pct: 100, color: '#FF2F3A' };
+  if (upvotes >= 10) return { label: 'Red Hot', pct: 76, color: '#FF6B35' };
+  if (upvotes >= 4) return { label: 'Heating Up', pct: 48, color: '#FF9F1C' };
+  if (upvotes >= 1) return { label: 'Felt by Crew', pct: 24, color: '#F472B6' };
+  return { label: 'Fresh Steam', pct: 12, color: '#94A3B8' };
+};
 
 const formatCompactTime = (isoDate: string): string => {
   try {
@@ -63,7 +150,6 @@ const extractTags = (post: Post): string[] => {
 };
 
 const stripTrailingTagLine = (content: string): string => {
-  // Avoid duplicating hashtags at the very bottom if they are already rendered as clean chips
   const lines = content.trim().split('\n');
   if (lines.length > 1 && /^(#[A-Za-z0-9_]+\s*)+$/.test(lines[lines.length - 1].trim())) {
     return lines.slice(0, -1).join('\n').trim();
@@ -71,35 +157,72 @@ const stripTrailingTagLine = (content: string): string => {
   return content.trim();
 };
 
-const getRoleLabel = (role?: Post['authorRole']): string => {
-  switch (role) {
-    case 'PILOT':
-      return 'Pilot';
-    case 'FA':
-      return 'Flight Attendant';
-    case 'DISPATCH':
-      return 'Dispatch';
-    default:
-      return 'Verified Crew';
+interface BurstParticle {
+  id: number;
+  emoji: string;
+  startX: number;
+  driftX: number;
+  anim: Animated.Value;
+}
+
+const SvgDefs = Defs as React.ComponentType<any>;
+
+const CardMoodBackdrop: React.FC<{ mood: VentMoodTheme; isDark: boolean; idKey: string }> = React.memo(
+  ({ mood, isDark, idKey }) => {
+    const gradId = `g-${idKey.slice(0, 8)}`;
+    const radId = `r-${idKey.slice(0, 8)}`;
+    return (
+      <View style={StyleSheet.absoluteFill} pointerEvents="none">
+        <Svg width="100%" height="100%" preserveAspectRatio="none">
+          <SvgDefs>
+            <LinearGradient id={gradId} x1="0" y1="0" x2="1" y2="1">
+              <Stop offset="0%" stopColor={isDark ? mood.gradStart : '#FFFFFF'} stopOpacity="1" />
+              <Stop offset="100%" stopColor={isDark ? mood.gradEnd : '#F8FAFC'} stopOpacity="1" />
+            </LinearGradient>
+            <RadialGradient id={radId} cx="88%" cy="12%" rx="65%" ry="60%">
+              <Stop offset="0%" stopColor={mood.accent} stopOpacity={isDark ? '0.26' : '0.16'} />
+              <Stop offset="100%" stopColor={mood.accent} stopOpacity="0" />
+            </RadialGradient>
+          </SvgDefs>
+          <Rect x="0" y="0" width="100%" height="100%" fill={`url(#${gradId})`} />
+          <Rect x="0" y="0" width="100%" height="100%" fill={`url(#${radId})`} />
+        </Svg>
+      </View>
+    );
   }
-};
+);
 
 export default function VentRoomScreen() {
   const { theme, isDark } = useTheme();
   const { user } = useAuth();
   const { profile } = useProfile();
-  const styles = useMemo(() => createStyles(theme, isDark), [theme, isDark]);
+  const insets = useSafeAreaInsets();
   const tabBarHeight = useBottomTabBarHeight();
-  const router = useRouter();
+  const styles = useMemo(() => createStyles(theme, isDark), [theme, isDark]);
 
   const [posts, setPosts] = useState<Post[]>([]);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [isModalVisible, setIsModalVisible] = useState(false);
-  const [viewMode, setViewMode] = useState<VentViewMode>('FEED');
   const [activeTab, setActiveTab] = useState<VentFilterTab>('LATEST');
   const [isSearchOpen, setIsSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
-  const [activeCardIndex, setActiveCardIndex] = useState(0);
+  const [soundOn, setSoundOn] = useState(VentFeedbackService.isSoundEnabled());
+
+  // Full-Screen Focus Spotlight State (in-tree animated overlay so Share & gestures work 100% on iOS)
+  const [focusedIndex, setFocusedIndex] = useState<number | null>(null);
+  const [bursts, setBursts] = useState<BurstParticle[]>([]);
+  const burstCounter = useRef(0);
+  const lastFocusTapRef = useRef(0);
+
+  // Animations for Focus Overlay & Swipes
+  const focusBackdropOpacity = useRef(new Animated.Value(0)).current;
+  const focusScale = useRef(new Animated.Value(0.86)).current;
+  const swipePan = useRef(new Animated.ValueXY({ x: 0, y: 0 })).current;
+  const flamePulseScale = useRef(new Animated.Value(1)).current;
+
+  useEffect(() => {
+    VentFeedbackService.preload();
+  }, []);
 
   const loadPosts = useCallback(async () => {
     const data = await CommunityService.getPosts(PostCategory.VENT, user?.id);
@@ -138,7 +261,6 @@ export default function VentRoomScreen() {
 
   const displayedPosts = useMemo(() => {
     let list = [...posts];
-
     if (activeTab === 'SAVED') {
       list = list.filter((p) => p.isSaved);
     } else if (activeTab === 'HOT') {
@@ -159,22 +281,301 @@ export default function VentRoomScreen() {
           (p.topicTags || []).some((t) => t.toLowerCase().includes(q))
       );
     }
-
     return list;
   }, [posts, activeTab, searchQuery]);
 
-  useEffect(() => {
-    if (activeCardIndex >= displayedPosts.length && displayedPosts.length > 0) {
-      setActiveCardIndex(0);
-    }
-  }, [activeCardIndex, displayedPosts.length]);
+  const focusedPost =
+    focusedIndex !== null && focusedIndex >= 0 && focusedIndex < displayedPosts.length
+      ? displayedPosts[focusedIndex]
+      : null;
 
-  const openVentThread = useCallback(
-    (post: Post) => {
-      router.push(`/post/${post.id}?category=${post.category}`);
+  // Keep refs fresh for PanResponder callbacks
+  const displayedPostsRef = useRef<Post[]>(displayedPosts);
+  displayedPostsRef.current = displayedPosts;
+  const focusedIndexRef = useRef<number | null>(focusedIndex);
+  focusedIndexRef.current = focusedIndex;
+
+  const spawnFlameBurst = useCallback(() => {
+    const emojis = ['🔥', '🔥', '💨', '⚡', '🔥', '🙌'];
+    const created: BurstParticle[] = emojis.map((emoji, idx) => {
+      burstCounter.current += 1;
+      return {
+        id: burstCounter.current,
+        emoji,
+        startX: (idx - 2.5) * 26 + (Math.random() * 14 - 7),
+        driftX: (idx - 2.5) * 42 + (Math.random() * 30 - 15),
+        anim: new Animated.Value(0),
+      };
+    });
+
+    setBursts((prev) => [...prev.slice(-12), ...created]);
+
+    Animated.sequence([
+      Animated.spring(flamePulseScale, {
+        toValue: 1.24,
+        friction: 4,
+        tension: 260,
+        useNativeDriver: true,
+      }),
+      Animated.spring(flamePulseScale, {
+        toValue: 1,
+        friction: 5,
+        tension: 180,
+        useNativeDriver: true,
+      }),
+    ]).start();
+
+    created.forEach((p, idx) => {
+      Animated.timing(p.anim, {
+        toValue: 1,
+        duration: 680 + idx * 45,
+        easing: Easing.out(Easing.cubic),
+        useNativeDriver: true,
+      }).start(() => {
+        setBursts((prev) => prev.filter((item) => item.id !== p.id));
+      });
+    });
+  }, [flamePulseScale]);
+
+  const openFocusCard = useCallback(
+    (index: number) => {
+      VentFeedbackService.onCardFocus();
+      swipePan.setValue({ x: 0, y: 0 });
+      focusScale.setValue(0.86);
+      focusBackdropOpacity.setValue(0);
+      setFocusedIndex(index);
+
+      Animated.parallel([
+        Animated.timing(focusBackdropOpacity, {
+          toValue: 1,
+          duration: 210,
+          useNativeDriver: true,
+        }),
+        Animated.spring(focusScale, {
+          toValue: 1,
+          friction: 7,
+          tension: 120,
+          useNativeDriver: true,
+        }),
+      ]).start();
     },
-    [router]
+    [focusBackdropOpacity, focusScale, swipePan]
   );
+
+  const closeFocusCard = useCallback(
+    (playWhoosh = true) => {
+      if (playWhoosh) VentFeedbackService.onSwipe();
+      Animated.parallel([
+        Animated.timing(focusBackdropOpacity, {
+          toValue: 0,
+          duration: 180,
+          useNativeDriver: true,
+        }),
+        Animated.timing(focusScale, {
+          toValue: 0.88,
+          duration: 180,
+          useNativeDriver: true,
+        }),
+        Animated.timing(swipePan, {
+          toValue: { x: 0, y: 120 },
+          duration: 180,
+          useNativeDriver: true,
+        }),
+      ]).start(() => {
+        setFocusedIndex(null);
+        swipePan.setValue({ x: 0, y: 0 });
+      });
+    },
+    [focusBackdropOpacity, focusScale, swipePan]
+  );
+
+  const stepFocusCard = useCallback(
+    (direction: 'next' | 'prev') => {
+      const list = displayedPostsRef.current;
+      const curIdx = focusedIndexRef.current;
+      if (curIdx === null || list.length <= 1) {
+        Animated.spring(swipePan, {
+          toValue: { x: 0, y: 0 },
+          friction: 6,
+          useNativeDriver: true,
+        }).start();
+        return;
+      }
+
+      VentFeedbackService.onSwipe();
+      const exitX = direction === 'next' ? -SCREEN_WIDTH * 1.1 : SCREEN_WIDTH * 1.1;
+      const nextIdx =
+        direction === 'next'
+          ? (curIdx + 1) % list.length
+          : (curIdx - 1 + list.length) % list.length;
+
+      Animated.timing(swipePan, {
+        toValue: { x: exitX, y: 18 },
+        duration: 175,
+        easing: Easing.out(Easing.quad),
+        useNativeDriver: true,
+      }).start(() => {
+        setFocusedIndex(nextIdx);
+        swipePan.setValue({ x: -exitX * 0.35, y: 0 });
+        focusScale.setValue(0.94);
+        Animated.parallel([
+          Animated.spring(swipePan, {
+            toValue: { x: 0, y: 0 },
+            friction: 7,
+            tension: 120,
+            useNativeDriver: true,
+          }),
+          Animated.spring(focusScale, {
+            toValue: 1,
+            friction: 7,
+            tension: 120,
+            useNativeDriver: true,
+          }),
+        ]).start();
+      });
+    },
+    [focusScale, swipePan]
+  );
+
+  const focusPanResponder = useMemo(
+    () =>
+      PanResponder.create({
+        onStartShouldSetPanResponder: () => false,
+        onMoveShouldSetPanResponder: (_evt, gs) =>
+          Math.abs(gs.dx) > 12 || gs.dy > 14,
+        onPanResponderMove: (_evt, gs) => {
+          swipePan.setValue({
+            x: gs.dx,
+            y: Math.max(-28, gs.dy),
+          });
+        },
+        onPanResponderRelease: (_evt, gs) => {
+          // Pull down to swipe away & dismiss
+          if (gs.dy > 110 || (gs.dy > 60 && gs.vy > 0.7)) {
+            closeFocusCard(true);
+            return;
+          }
+          // Swipe left -> next vent
+          if (gs.dx < -95 || (gs.dx < -45 && gs.vx < -0.65)) {
+            stepFocusCard('next');
+            return;
+          }
+          // Swipe right -> previous vent
+          if (gs.dx > 95 || (gs.dx > 45 && gs.vx > 0.65)) {
+            stepFocusCard('prev');
+            return;
+          }
+          // Snap smoothly back to center
+          Animated.spring(swipePan, {
+            toValue: { x: 0, y: 0 },
+            friction: 6,
+            tension: 140,
+            useNativeDriver: true,
+          }).start();
+        },
+        onPanResponderTerminate: () => {
+          Animated.spring(swipePan, {
+            toValue: { x: 0, y: 0 },
+            friction: 6,
+            useNativeDriver: true,
+          }).start();
+        },
+      }),
+    [closeFocusCard, stepFocusCard, swipePan]
+  );
+
+  const handleToggleUpvote = async (post: Post, e?: GestureResponderEvent) => {
+    e?.stopPropagation?.();
+    const currentUpvoteState = Boolean(post.isUpvoted);
+    const nextUpvoted = !currentUpvoteState;
+    const optimisticCount = Math.max(0, post.upvotes + (currentUpvoteState ? -1 : 1));
+
+    VentFeedbackService.onUpvote(nextUpvoted);
+    if (nextUpvoted) {
+      spawnFlameBurst();
+    }
+
+    setPosts((prev) =>
+      prev.map((item) =>
+        item.id === post.id
+          ? { ...item, isUpvoted: nextUpvoted, upvotes: optimisticCount }
+          : item
+      )
+    );
+
+    try {
+      const result = await CommunityService.toggleUpvote(post.id, currentUpvoteState);
+      setPosts((prev) =>
+        prev.map((item) =>
+          item.id === post.id
+            ? { ...item, isUpvoted: result.isUpvoted, upvotes: result.upvotes }
+            : item
+        )
+      );
+      AppSyncService.emit('community');
+    } catch (error) {
+      console.error('Failed to toggle vent upvote:', error);
+      setPosts((prev) =>
+        prev.map((item) =>
+          item.id === post.id
+            ? { ...item, isUpvoted: currentUpvoteState, upvotes: post.upvotes }
+            : item
+        )
+      );
+      Alert.alert('Action Blocked', error instanceof Error ? error.message : 'Unable to complete action.');
+    }
+  };
+
+  const handleToggleSave = async (post: Post, e?: GestureResponderEvent) => {
+    e?.stopPropagation?.();
+    VentFeedbackService.onCardFocus();
+    const currentSavedState = Boolean(post.isSaved);
+
+    setPosts((prev) =>
+      prev.map((item) =>
+        item.id === post.id ? { ...item, isSaved: !currentSavedState } : item
+      )
+    );
+
+    try {
+      const result = await CommunityService.toggleSaved(post.id, currentSavedState);
+      setPosts((prev) =>
+        prev.map((item) =>
+          item.id === post.id ? { ...item, isSaved: result.isSaved } : item
+        )
+      );
+      AppSyncService.emit('community');
+    } catch (error) {
+      console.error('Failed to toggle saved vent:', error);
+      setPosts((prev) =>
+        prev.map((item) =>
+          item.id === post.id ? { ...item, isSaved: currentSavedState } : item
+        )
+      );
+      Alert.alert('Action Blocked', error instanceof Error ? error.message : 'Unable to complete action.');
+    }
+  };
+
+  const handleShareVent = async (post: Post, e?: GestureResponderEvent) => {
+    e?.stopPropagation?.();
+    VentFeedbackService.onShare();
+
+    const cleanBody = stripTrailingTagLine(post.content);
+    const shareMessage = `🔥 YoFly Crew Vent Room\n\n"${post.title}"\n\n${cleanBody}\n\n— Shared anonymously on YoFly Crew\n${APP_STORE_URL}`;
+
+    try {
+      await Share.share(
+        Platform.OS === 'ios'
+          ? { message: shareMessage, url: APP_STORE_URL }
+          : { title: post.title, message: shareMessage }
+      );
+    } catch (error) {
+      Alert.alert(
+        'Share Unavailable',
+        error instanceof Error ? error.message : 'Unable to open the share sheet right now.'
+      );
+    }
+  };
 
   const handleCreateVent = async (
     title: string,
@@ -206,7 +607,7 @@ export default function VentRoomScreen() {
           console.warn('Failed to upload 5s video attachment:', uploadErr);
           Alert.alert(
             'Video Upload Notice',
-            'Your vent was posted, but video storage is still being enabled on the server. Photo attachments are live right away.'
+            'Your vent was posted! Note: enable video MIME types in Supabase Storage (vent_video_storage.sql) for 5s video uploads.'
           );
         }
       }
@@ -226,7 +627,7 @@ export default function VentRoomScreen() {
       setPosts((prev) => [newPost, ...prev]);
       setIsModalVisible(false);
       setActiveTab('LATEST');
-      setActiveCardIndex(0);
+      VentFeedbackService.onUpvote(true);
       AppSyncService.emit('community');
     } catch (error) {
       console.error('Failed to create vent:', error);
@@ -234,89 +635,12 @@ export default function VentRoomScreen() {
     }
   };
 
-  const handleToggleUpvote = async (post: Post) => {
-    const currentUpvoteState = Boolean(post.isUpvoted);
-    const optimisticCount = Math.max(0, post.upvotes + (currentUpvoteState ? -1 : 1));
-
-    setPosts((prev) =>
-      prev.map((item) =>
-        item.id === post.id
-          ? { ...item, isUpvoted: !currentUpvoteState, upvotes: optimisticCount }
-          : item
-      )
-    );
-
-    try {
-      const result = await CommunityService.toggleUpvote(post.id, currentUpvoteState);
-      setPosts((prev) =>
-        prev.map((item) =>
-          item.id === post.id
-            ? { ...item, isUpvoted: result.isUpvoted, upvotes: result.upvotes }
-            : item
-        )
-      );
-      AppSyncService.emit('community');
-    } catch (error) {
-      console.error('Failed to toggle vent upvote:', error);
-      setPosts((prev) =>
-        prev.map((item) =>
-          item.id === post.id
-            ? { ...item, isUpvoted: currentUpvoteState, upvotes: post.upvotes }
-            : item
-        )
-      );
-      Alert.alert('Action Blocked', error instanceof Error ? error.message : 'Unable to complete action.');
-    }
-  };
-
-  const handleToggleSave = async (post: Post) => {
-    const currentSavedState = Boolean(post.isSaved);
-
-    setPosts((prev) =>
-      prev.map((item) =>
-        item.id === post.id ? { ...item, isSaved: !currentSavedState } : item
-      )
-    );
-
-    try {
-      const result = await CommunityService.toggleSaved(post.id, currentSavedState);
-      setPosts((prev) =>
-        prev.map((item) =>
-          item.id === post.id ? { ...item, isSaved: result.isSaved } : item
-        )
-      );
-      AppSyncService.emit('community');
-    } catch (error) {
-      console.error('Failed to toggle saved vent:', error);
-      setPosts((prev) =>
-        prev.map((item) =>
-          item.id === post.id ? { ...item, isSaved: currentSavedState } : item
-        )
-      );
-      Alert.alert('Action Blocked', error instanceof Error ? error.message : 'Unable to complete action.');
-    }
-  };
-
-  const handleShareVent = async (post: Post) => {
-    try {
-      await Share.share({
-        title: post.title,
-        message: `${post.title}\n\n${stripTrailingTagLine(post.content)}\n\n— Shared from YoFly Crew Vent Room`,
-      });
-    } catch (error) {
-      console.warn('Share cancelled or failed:', error);
-    }
-  };
-
   const submitVentReport = async (vent: Post, reason: string) => {
     try {
       await ModerationService.reportContent('POST', vent.id, reason);
       await ModerationService.hidePost(vent.id);
-      setPosts((prev) => {
-        const updated = prev.filter((p) => p.id !== vent.id);
-        setActiveCardIndex((curr) => (curr >= updated.length ? Math.max(0, updated.length - 1) : curr));
-        return updated;
-      });
+      setPosts((prev) => prev.filter((p) => p.id !== vent.id));
+      setFocusedIndex(null);
       Alert.alert(
         'Report Submitted & Vent Removed',
         'Thank you. This vent has been immediately removed from your feed.\n\nYoFly Crew acts on all reports within 24 hours. Offending content will be removed and abusive users permanently ejected.\n\nDirect developer contact: admin@yoflycrew.com'
@@ -326,21 +650,50 @@ export default function VentRoomScreen() {
     }
   };
 
-  const handleVentOptions = (vent: Post) => {
+  const handleVentOptions = (vent: Post, e?: GestureResponderEvent) => {
+    e?.stopPropagation?.();
+    const isOwn = Boolean(user?.id && vent.authorId === user.id);
+
+    if (isOwn) {
+      Alert.alert('Your Vent', 'Manage your vent:', [
+        {
+          text: 'Delete Vent',
+          style: 'destructive',
+          onPress: () => {
+            Alert.alert('Delete Vent', 'Permanently delete this vent?', [
+              { text: 'Cancel', style: 'cancel' },
+              {
+                text: 'Delete',
+                style: 'destructive',
+                onPress: async () => {
+                  try {
+                    await CommunityService.deletePost(vent.id);
+                    setPosts((prev) => prev.filter((p) => p.id !== vent.id));
+                    setFocusedIndex(null);
+                    AppSyncService.emit('community');
+                  } catch {
+                    Alert.alert('Error', 'Unable to delete vent right now.');
+                  }
+                },
+              },
+            ]);
+          },
+        },
+        { text: 'Cancel', style: 'cancel' },
+      ]);
+      return;
+    }
+
     Alert.alert(
       'Safety & Content Options',
-      'YoFly Crew maintains a strict zero-tolerance policy against objectionable content. Reports are investigated and acted upon within 24 hours. Offending users will be ejected.',
+      'YoFly Crew maintains a strict zero-tolerance policy against objectionable content. Reports are acted upon within 24 hours.',
       [
         {
-          text: 'Hide This Vent (Remove from Feed)',
+          text: 'Hide This Vent',
           onPress: async () => {
             await ModerationService.hidePost(vent.id);
-            setPosts((prev) => {
-              const updated = prev.filter((p) => p.id !== vent.id);
-              setActiveCardIndex((curr) => (curr >= updated.length ? Math.max(0, updated.length - 1) : curr));
-              return updated;
-            });
-            Alert.alert('Vent Removed', 'This vent has been immediately removed from your feed.');
+            setPosts((prev) => prev.filter((p) => p.id !== vent.id));
+            setFocusedIndex(null);
           },
         },
         {
@@ -361,7 +714,7 @@ export default function VentRoomScreen() {
           onPress: () => {
             Alert.alert(
               'Block Author',
-              'Are you sure you want to block this user? All of their vents and posts will be removed from your view.',
+              'Block this user? All of their vents will be permanently hidden from your view.',
               [
                 { text: 'Cancel', style: 'cancel' },
                 {
@@ -371,12 +724,9 @@ export default function VentRoomScreen() {
                     try {
                       await ModerationService.blockUser(vent.authorId);
                       await ModerationService.hidePost(vent.id);
-                      setPosts((prev) => {
-                        const updated = prev.filter((p) => p.authorId !== vent.authorId);
-                        setActiveCardIndex((curr) => (curr >= updated.length ? Math.max(0, updated.length - 1) : curr));
-                        return updated;
-                      });
-                      Alert.alert('Author Blocked', 'This author has been blocked and their content removed.');
+                      setPosts((prev) => prev.filter((p) => p.authorId !== vent.authorId));
+                      setFocusedIndex(null);
+                      Alert.alert('Author Blocked', 'Their content has been removed from your view.');
                     } catch {
                       Alert.alert('Error', 'Failed to block author.');
                     }
@@ -390,7 +740,7 @@ export default function VentRoomScreen() {
           text: 'Contact Developer Safety Team',
           onPress: () => {
             Linking.openURL(
-              `mailto:admin@yoflycrew.com?subject=Report%20Inappropriate%20Vent&body=Vent%20ID:%20${vent.id}%0APlease%20describe%20the%20issue:`
+              `mailto:admin@yoflycrew.com?subject=Report%20Inappropriate%20Vent&body=Vent%20ID:%20${vent.id}`
             );
           },
         },
@@ -399,12 +749,28 @@ export default function VentRoomScreen() {
     );
   };
 
-  const renderStyledBody = (text: string) => {
+  const handleFocusSurfaceTap = () => {
+    if (!focusedPost) return;
+    const now = Date.now();
+    if (now - lastFocusTapRef.current < 320) {
+      lastFocusTapRef.current = 0;
+      if (!focusedPost.isUpvoted) {
+        void handleToggleUpvote(focusedPost);
+      } else {
+        VentFeedbackService.onUpvote(true);
+        spawnFlameBurst();
+      }
+    } else {
+      lastFocusTapRef.current = now;
+    }
+  };
+
+  const renderStyledBody = (text: string, accentColor: string) => {
     const cleanText = stripTrailingTagLine(text);
     const parts = cleanText.split(/(#[A-Za-z0-9_]+)/g);
     return parts.map((part, idx) =>
       part.startsWith('#') ? (
-        <Text key={`${part}-${idx}`} style={styles.inlineHashtag}>
+        <Text key={`${part}-${idx}`} style={{ color: accentColor, fontWeight: '800' }}>
           {part}
         </Text>
       ) : (
@@ -413,184 +779,21 @@ export default function VentRoomScreen() {
     );
   };
 
-  const renderSocialVentCard = (post: Post, isDeck = false) => {
-    const tags = extractTags(post);
-    const isHot = post.upvotes >= 5;
-    const isAnon = post.isAnonymous !== false;
-    const authorLabel = isAnon ? 'Anonymous Crew' : post.authorName;
-    const subtitleLabel = isAnon ? 'Verified Crew · Vent Room' : getRoleLabel(post.authorRole);
-    const cleanBody = stripTrailingTagLine(post.content);
+  const focusRotate = swipePan.x.interpolate({
+    inputRange: [-SCREEN_WIDTH, 0, SCREEN_WIDTH],
+    outputRange: ['-10deg', '0deg', '10deg'],
+    extrapolate: 'clamp',
+  });
 
-    return (
-      <TouchableOpacity
-        key={post.id}
-        style={[styles.socialCard, isHot && styles.socialCardHot, isDeck && styles.deckCard]}
-        activeOpacity={0.88}
-        onPress={() => openVentThread(post)}
-      >
-        {/* Top Glow Accent for Hot / Deck Posts */}
-        {isHot || isDeck ? <View style={styles.cardAccentLine} /> : null}
-
-        {/* Social Author Header */}
-        <View style={styles.cardHeader}>
-          <View style={styles.authorLeft}>
-            <View style={[styles.avatarRing, isAnon && styles.avatarRingAnon]}>
-              {!isAnon && post.authorAvatar ? (
-                <Image source={{ uri: post.authorAvatar }} style={styles.avatarImage} />
-              ) : (
-                <Ionicons
-                  name={isAnon ? 'flame' : 'person'}
-                  size={18}
-                  color={isAnon ? VENT_RED : theme.colors.accent}
-                />
-              )}
-              <View style={styles.verifiedDot}>
-                <Ionicons name="checkmark" size={8} color="#FFFFFF" />
-              </View>
-            </View>
-
-            <View style={styles.authorMetaWrap}>
-              <View style={styles.authorNameRow}>
-                <Text style={styles.authorName} numberOfLines={1}>
-                  {authorLabel}
-                </Text>
-                <Text style={styles.timeSeparator}>·</Text>
-                <Text style={styles.timeText}>{formatCompactTime(post.createdAt)}</Text>
-                {isHot ? (
-                  <View style={styles.hotPill}>
-                    <Ionicons name="flame" size={10} color="#FF9F1C" />
-                    <Text style={styles.hotPillText}>Hot</Text>
-                  </View>
-                ) : null}
-              </View>
-              <Text style={styles.authorSub} numberOfLines={1}>
-                {subtitleLabel}
-              </Text>
-            </View>
-          </View>
-
-          <TouchableOpacity
-            onPress={() => handleVentOptions(post)}
-            style={styles.moreBtn}
-            hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
-          >
-            <Ionicons name="ellipsis-horizontal" size={18} color={theme.colors.textMuted} />
-          </TouchableOpacity>
-        </View>
-
-        {/* Post Title & Body */}
-        <View style={styles.cardBody}>
-          <Text style={[styles.postTitle, isDeck && styles.deckPostTitle]}>{post.title}</Text>
-          <Text
-            style={[styles.postContent, isDeck && styles.deckPostContent]}
-            numberOfLines={isDeck ? 10 : 5}
-          >
-            {renderStyledBody(post.content)}
-          </Text>
-          {!isDeck && cleanBody.length > 220 ? (
-            <Text style={styles.readMoreLink}>Read full vent →</Text>
-          ) : null}
-        </View>
-
-        {/* Real Photo or 5-Second Video Clip */}
-        {post.videoUrl ? (
-          <View style={styles.mediaWrap}>
-            <VentVideoPlayer
-              uri={post.videoUrl}
-              durationSec={post.videoDurationSec}
-              autoPlay={isDeck}
-            />
-          </View>
-        ) : post.imageUrl ? (
-          <View style={styles.mediaWrap}>
-            <Image source={{ uri: post.imageUrl }} style={styles.mediaImage} resizeMode="cover" />
-          </View>
-        ) : null}
-
-        {/* Airport & Topic Hashtag Chips */}
-        {tags.length > 0 ? (
-          <View style={styles.tagRow}>
-            {tags.map((tag) => {
-              const isAirport = /^#[A-Z]{3}$/.test(tag);
-              return (
-                <TouchableOpacity
-                  key={tag}
-                  style={[styles.tagChip, isAirport && styles.tagChipAirport]}
-                  activeOpacity={0.75}
-                  onPress={() => {
-                    setSearchQuery(tag.replace('#', ''));
-                    setIsSearchOpen(true);
-                    setViewMode('FEED');
-                  }}
-                >
-                  <Text style={[styles.tagChipText, isAirport && styles.tagChipTextAirport]}>{tag}</Text>
-                </TouchableOpacity>
-              );
-            })}
-          </View>
-        ) : null}
-
-        {/* Zero-Judgment Upvote-Only Action Bar (No Comments, No Downvotes) */}
-        <View style={styles.actionBar}>
-          <View style={styles.actionBarLeft}>
-            <TouchableOpacity
-              style={[styles.actionPill, post.isUpvoted && styles.actionPillFlameActive]}
-              onPress={() => void handleToggleUpvote(post)}
-              activeOpacity={0.75}
-            >
-              <Ionicons
-                name={post.isUpvoted ? 'flame' : 'flame-outline'}
-                size={17}
-                color={post.isUpvoted ? VENT_RED : theme.colors.textMuted}
-              />
-              <Text style={[styles.actionPillText, post.isUpvoted && styles.actionPillTextFlame]}>
-                {post.upvotes > 0
-                  ? `${post.upvotes} ${post.isUpvoted ? 'Felt' : 'Feel this'}`
-                  : 'Feel this'}
-              </Text>
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              style={styles.actionIconBtn}
-              onPress={() => void handleShareVent(post)}
-              activeOpacity={0.75}
-              hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-            >
-              <Ionicons name="paper-plane-outline" size={16} color={theme.colors.textMuted} />
-            </TouchableOpacity>
-          </View>
-
-          <View style={styles.actionBarRight}>
-            <TouchableOpacity
-              style={[styles.bookmarkBtn, post.isSaved && styles.bookmarkBtnActive]}
-              onPress={() => void handleToggleSave(post)}
-              activeOpacity={0.75}
-              hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-            >
-              <Ionicons
-                name={post.isSaved ? 'bookmark' : 'bookmark-outline'}
-                size={17}
-                color={post.isSaved ? theme.colors.accent : theme.colors.textMuted}
-              />
-            </TouchableOpacity>
-          </View>
-        </View>
-
-        {isDeck ? (
-          <View style={styles.deckTapHint}>
-            <Ionicons name="expand-outline" size={13} color={theme.colors.textMuted} />
-            <Text style={styles.deckTapHintText}>Tap card to read full vent</Text>
-          </View>
-        ) : null}
-      </TouchableOpacity>
-    );
-  };
-
-  const activeDeckPost = displayedPosts[activeCardIndex];
+  const focusDragScale = swipePan.y.interpolate({
+    inputRange: [0, 260],
+    outputRange: [1, 0.86],
+    extrapolate: 'clamp',
+  });
 
   return (
     <SafeAreaView style={styles.container} edges={['top']}>
-      {/* Slim Liquid Glass Social Top Bar */}
+      {/* Slim Liquid Glass Top Chrome */}
       <View style={styles.topBar}>
         {Platform.OS === 'ios' ? (
           <BlurView intensity={65} tint={isDark ? 'dark' : 'light'} style={StyleSheet.absoluteFill} />
@@ -599,20 +802,36 @@ export default function VentRoomScreen() {
         <View style={styles.topBarRow}>
           <View style={styles.titleCluster}>
             <View style={styles.flameDot}>
-              <Ionicons name="flame" size={15} color="#FFFFFF" />
+              <Ionicons name="flame" size={16} color="#FFFFFF" />
             </View>
             <View>
               <View style={styles.titleLine}>
                 <Text style={styles.title}>Vent Room</Text>
                 <View style={styles.anonChip}>
-                  <Ionicons name="shield-checkmark" size={10} color={VENT_RED} />
-                  <Text style={styles.anonChipText}>Anon Crew</Text>
+                  <Text style={styles.anonChipText}>No Comments</Text>
                 </View>
               </View>
             </View>
           </View>
 
           <View style={styles.topBarRight}>
+            <TouchableOpacity
+              style={[styles.iconGlassBtn, soundOn && styles.iconGlassBtnSoundOn]}
+              onPress={() => {
+                const next = !soundOn;
+                setSoundOn(next);
+                VentFeedbackService.setSoundEnabled(next);
+                if (next) VentFeedbackService.onCardFocus();
+              }}
+              activeOpacity={0.8}
+            >
+              <Ionicons
+                name={soundOn ? 'volume-high' : 'volume-mute'}
+                size={15}
+                color={soundOn ? '#FF6B72' : theme.colors.textMuted}
+              />
+            </TouchableOpacity>
+
             <TouchableOpacity
               style={[styles.iconGlassBtn, isSearchOpen && styles.iconGlassBtnActive]}
               onPress={() => {
@@ -625,24 +844,28 @@ export default function VentRoomScreen() {
             >
               <Ionicons
                 name={isSearchOpen ? 'close' : 'search'}
-                size={16}
+                size={15}
                 color={isSearchOpen ? '#FFFFFF' : theme.colors.text}
               />
             </TouchableOpacity>
 
             <TouchableOpacity
               style={[styles.postVentBtn, !profile.verifiedCrew && styles.disabled]}
-              onPress={() => profile.verifiedCrew && setIsModalVisible(true)}
+              onPress={() => {
+                if (profile.verifiedCrew) {
+                  VentFeedbackService.onCardFocus();
+                  setIsModalVisible(true);
+                }
+              }}
               disabled={!profile.verifiedCrew}
               activeOpacity={0.85}
             >
-              <Ionicons name="add" size={16} color="#FFFFFF" />
+              <Ionicons name="flame" size={14} color="#FFFFFF" />
               <Text style={styles.postVentBtnText}>Vent</Text>
             </TouchableOpacity>
           </View>
         </View>
 
-        {/* Expandable Search Input */}
         {isSearchOpen ? (
           <View style={styles.searchBarWrap}>
             <Ionicons name="search" size={15} color={theme.colors.textMuted} />
@@ -663,67 +886,54 @@ export default function VentRoomScreen() {
           </View>
         ) : null}
 
-        {/* Social Filter & View Strip */}
+        {/* Crisp Filter Pills */}
         <View style={styles.filterStrip}>
-          <View style={styles.filterTabsRow}>
-            {(
-              [
-                { id: 'LATEST', label: 'Latest', icon: 'time-outline' },
-                { id: 'HOT', label: 'Trending', icon: 'flame-outline' },
-                { id: 'SAVED', label: 'Saved', icon: 'bookmark-outline' },
-              ] as const
-            ).map((tab) => {
-              const active = activeTab === tab.id;
-              return (
-                <TouchableOpacity
-                  key={tab.id}
-                  style={[styles.filterPill, active && styles.filterPillActive]}
-                  onPress={() => setActiveTab(tab.id)}
-                  activeOpacity={0.8}
-                >
-                  <Ionicons
-                    name={tab.icon}
-                    size={13}
-                    color={active ? '#FFFFFF' : theme.colors.textMuted}
-                  />
-                  <Text style={[styles.filterPillText, active && styles.filterPillTextActive]}>
-                    {tab.label}
-                  </Text>
-                </TouchableOpacity>
-              );
-            })}
-          </View>
+          {(
+            [
+              { id: 'LATEST', label: 'Fresh', icon: 'sparkles-outline' },
+              { id: 'HOT', label: 'On Fire', icon: 'flame-outline' },
+              { id: 'SAVED', label: 'Saved', icon: 'bookmark-outline' },
+            ] as const
+          ).map((tab) => {
+            const active = activeTab === tab.id;
+            return (
+              <TouchableOpacity
+                key={tab.id}
+                style={[styles.filterPill, active && styles.filterPillActive]}
+                onPress={() => {
+                  VentFeedbackService.onCardFocus();
+                  setActiveTab(tab.id);
+                }}
+                activeOpacity={0.8}
+              >
+                <Ionicons
+                  name={tab.icon}
+                  size={13}
+                  color={active ? '#FFFFFF' : theme.colors.textMuted}
+                />
+                <Text style={[styles.filterPillText, active && styles.filterPillTextActive]}>
+                  {tab.label}
+                </Text>
+              </TouchableOpacity>
+            );
+          })}
 
-          <View style={styles.viewModeSegment}>
+          {displayedPosts.length > 0 ? (
             <TouchableOpacity
-              style={[styles.viewSegBtn, viewMode === 'FEED' && styles.viewSegBtnActive]}
-              onPress={() => setViewMode('FEED')}
-              activeOpacity={0.8}
+              style={styles.spotlightLaunchPill}
+              onPress={() => openFocusCard(0)}
+              activeOpacity={0.82}
             >
-              <Ionicons
-                name="list"
-                size={14}
-                color={viewMode === 'FEED' ? '#FFFFFF' : theme.colors.textMuted}
-              />
+              <Ionicons name="expand-outline" size={13} color="#FF6B72" />
+              <Text style={styles.spotlightLaunchText}>Swipe Mode</Text>
             </TouchableOpacity>
-            <TouchableOpacity
-              style={[styles.viewSegBtn, viewMode === 'DECK' && styles.viewSegBtnActive]}
-              onPress={() => setViewMode('DECK')}
-              activeOpacity={0.8}
-            >
-              <Ionicons
-                name="albums-outline"
-                size={14}
-                color={viewMode === 'DECK' ? '#FFFFFF' : theme.colors.textMuted}
-              />
-            </TouchableOpacity>
-          </View>
+          ) : null}
         </View>
       </View>
 
       <ScrollView
         style={styles.scroll}
-        contentContainerStyle={[styles.scrollContent, { paddingBottom: tabBarHeight + 28 }]}
+        contentContainerStyle={[styles.scrollContent, { paddingBottom: tabBarHeight + 30 }]}
         showsVerticalScrollIndicator={false}
         refreshControl={
           <RefreshControl
@@ -736,28 +946,26 @@ export default function VentRoomScreen() {
         {!profile.verifiedCrew ? (
           <CrewLockBanner message="Vent Room posting stays locked until your crew verification is approved." />
         ) : (
-          /* Inline Threads / X-Style Quick Composer Card */
           <TouchableOpacity
             style={styles.quickComposer}
-            activeOpacity={0.82}
-            onPress={() => setIsModalVisible(true)}
+            activeOpacity={0.84}
+            onPress={() => {
+              VentFeedbackService.onCardFocus();
+              setIsModalVisible(true);
+            }}
           >
             <View style={styles.quickComposerAvatar}>
-              <Ionicons name="eye-off" size={17} color={VENT_RED} />
+              <Text style={{ fontSize: 18 }}>🌋</Text>
             </View>
             <View style={styles.quickComposerCopy}>
-              <Text style={styles.quickComposerPrompt}>
-                Rough leg, scheduling, or wild passenger?
-              </Text>
-              <Text style={styles.quickComposerSub}>
-                No comments, upvotes only · add photo or 5s clip
-              </Text>
+              <Text style={styles.quickComposerPrompt}>Let off steam — zero comments, zero judgment</Text>
+              <Text style={styles.quickComposerSub}>Tap to drop an anonymous vent · photo or 5s clip</Text>
             </View>
             <View style={styles.quickComposerIcons}>
               <View style={styles.quickComposerBtn}>
-                <Ionicons name="image-outline" size={15} color={theme.colors.accent} />
+                <Ionicons name="image-outline" size={15} color="#38BDF8" />
               </View>
-              <View style={styles.quickComposerBtn}>
+              <View style={[styles.quickComposerBtn, { backgroundColor: 'rgba(255, 47, 58, 0.16)' }]}>
                 <Ionicons name="videocam-outline" size={15} color={VENT_RED} />
               </View>
             </View>
@@ -765,76 +973,172 @@ export default function VentRoomScreen() {
         )}
 
         {displayedPosts.length > 0 ? (
-          viewMode === 'FEED' ? (
-            <View style={styles.feedList}>
-              {displayedPosts.map((post) => renderSocialVentCard(post, false))}
-            </View>
-          ) : (
-            <View style={styles.deckWrap}>
-              {/* Sleek Deck Progress Dots */}
-              <View style={styles.deckProgressRow}>
-                <View style={styles.deckProgressTrack}>
-                  <View
-                    style={[
-                      styles.deckProgressFill,
-                      { width: `${((activeCardIndex + 1) / displayedPosts.length) * 100}%` },
-                    ]}
-                  />
-                </View>
-                <Text style={styles.deckCounter}>
-                  {activeCardIndex + 1} / {displayedPosts.length}
-                </Text>
-              </View>
+          <View style={styles.feedList}>
+            {displayedPosts.map((post, index) => {
+              const mood = getVentMood(post);
+              const heat = getHeatLevel(post.upvotes);
+              const tags = extractTags(post);
+              const isAnon = post.isAnonymous !== false;
 
-              {activeDeckPost ? renderSocialVentCard(activeDeckPost, true) : null}
-
-              {/* Crisp Deck Navigation Bar */}
-              <View style={styles.deckNavRow}>
+              return (
                 <TouchableOpacity
-                  style={styles.deckNavBtn}
-                  onPress={() =>
-                    setActiveCardIndex((prev) =>
-                      prev === 0 ? displayedPosts.length - 1 : prev - 1
-                    )
-                  }
-                  activeOpacity={0.8}
+                  key={post.id}
+                  style={[
+                    styles.storyCard,
+                    { borderColor: isDark ? `${mood.accent}44` : `${mood.accent}35` },
+                  ]}
+                  activeOpacity={0.9}
+                  onPress={() => openFocusCard(index)}
                 >
-                  <Ionicons name="chevron-back" size={18} color={theme.colors.text} />
-                  <Text style={styles.deckNavBtnText}>Previous</Text>
-                </TouchableOpacity>
+                  <CardMoodBackdrop mood={mood} isDark={isDark} idKey={post.id} />
+                  <View style={[styles.storyAccentBar, { backgroundColor: mood.accent }]} />
 
-                {activeDeckPost ? (
-                  <TouchableOpacity
-                    style={styles.deckOpenThreadBtn}
-                    onPress={() => openVentThread(activeDeckPost)}
-                    activeOpacity={0.85}
-                  >
-                    <Ionicons name="expand-outline" size={15} color="#FFFFFF" />
-                    <Text style={styles.deckOpenThreadText}>View Full Vent</Text>
-                  </TouchableOpacity>
-                ) : null}
+                  {/* Top Mood & Meta Row */}
+                  <View style={styles.storyHeader}>
+                    <View style={[styles.moodPill, { backgroundColor: mood.accentSoft, borderColor: `${mood.accent}55` }]}>
+                      <Text style={styles.moodEmoji}>{mood.emoji}</Text>
+                      <Text style={[styles.moodPillText, { color: mood.accent }]}>{mood.label}</Text>
+                    </View>
 
-                <TouchableOpacity
-                  style={styles.deckNavBtn}
-                  onPress={() =>
-                    setActiveCardIndex((prev) => (prev + 1) % displayedPosts.length)
-                  }
-                  activeOpacity={0.8}
-                >
-                  <Text style={styles.deckNavBtnText}>Next</Text>
-                  <Ionicons name="chevron-forward" size={18} color={theme.colors.text} />
+                    <View style={styles.storyHeaderRight}>
+                      <Text style={styles.storyMetaText}>
+                        {isAnon ? 'Anon Crew' : post.authorName} · {formatCompactTime(post.createdAt)}
+                      </Text>
+                      <TouchableOpacity
+                        onPress={(e) => handleVentOptions(post, e)}
+                        style={styles.moreBtn}
+                        hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+                      >
+                        <Ionicons name="ellipsis-horizontal" size={17} color={theme.colors.textMuted} />
+                      </TouchableOpacity>
+                    </View>
+                  </View>
+
+                  {/* Bold Editorial Vent Copy */}
+                  <View style={styles.storyBody}>
+                    <Text style={styles.storyTitle}>{post.title}</Text>
+                    <Text style={styles.storyContent} numberOfLines={4}>
+                      {renderStyledBody(post.content, mood.accent)}
+                    </Text>
+                  </View>
+
+                  {/* Photo or 5s Video Clip */}
+                  {post.videoUrl ? (
+                    <View style={styles.mediaWrap}>
+                      <VentVideoPlayer uri={post.videoUrl} durationSec={post.videoDurationSec} />
+                    </View>
+                  ) : post.imageUrl ? (
+                    <View style={styles.mediaWrap}>
+                      <Image source={{ uri: post.imageUrl }} style={styles.mediaImage} resizeMode="cover" />
+                    </View>
+                  ) : null}
+
+                  {/* Airport & Topic Chips */}
+                  {tags.length > 0 ? (
+                    <View style={styles.tagRow}>
+                      {tags.map((tag) => {
+                        const isAirport = /^#[A-Z]{3}$/.test(tag);
+                        return (
+                          <TouchableOpacity
+                            key={tag}
+                            style={[
+                              styles.tagChip,
+                              isAirport && { backgroundColor: 'rgba(56, 189, 248, 0.14)', borderColor: 'rgba(56, 189, 248, 0.35)' },
+                            ]}
+                            onPress={(e) => {
+                              e.stopPropagation();
+                              setSearchQuery(tag.replace('#', ''));
+                              setIsSearchOpen(true);
+                            }}
+                          >
+                            <Text style={[styles.tagChipText, isAirport && { color: '#38BDF8' }]}>
+                              {tag}
+                            </Text>
+                          </TouchableOpacity>
+                        );
+                      })}
+                    </View>
+                  ) : null}
+
+                  {/* Live Heat Bar */}
+                  <View style={styles.heatRow}>
+                    <View style={styles.heatTrack}>
+                      <View
+                        style={[
+                          styles.heatFill,
+                          { width: `${heat.pct}%`, backgroundColor: heat.color },
+                        ]}
+                      />
+                    </View>
+                    <Text style={[styles.heatLabel, { color: heat.color }]}>{heat.label}</Text>
+                  </View>
+
+                  {/* Upvote-Only Action Row (No Reply Button!) */}
+                  <View style={styles.actionBar}>
+                    <TouchableOpacity
+                      style={[
+                        styles.flameVoteBtn,
+                        post.isUpvoted && {
+                          backgroundColor: mood.accent,
+                          borderColor: mood.accent,
+                          shadowColor: mood.accent,
+                          shadowOffset: { width: 0, height: 4 },
+                          shadowOpacity: 0.45,
+                          shadowRadius: 8,
+                        },
+                      ]}
+                      onPress={(e) => void handleToggleUpvote(post, e)}
+                      activeOpacity={0.78}
+                    >
+                      <Ionicons
+                        name={post.isUpvoted ? 'flame' : 'flame-outline'}
+                        size={17}
+                        color={post.isUpvoted ? '#FFFFFF' : mood.accent}
+                      />
+                      <Text
+                        style={[
+                          styles.flameVoteText,
+                          { color: post.isUpvoted ? '#FFFFFF' : theme.colors.text },
+                        ]}
+                      >
+                        {post.upvotes > 0
+                          ? `${post.upvotes} ${post.isUpvoted ? 'Felt!' : 'Feel this'}`
+                          : 'Feel this'}
+                      </Text>
+                    </TouchableOpacity>
+
+                    <View style={styles.actionRightCluster}>
+                      <TouchableOpacity
+                        style={styles.glassCircleBtn}
+                        onPress={(e) => void handleShareVent(post, e)}
+                        activeOpacity={0.75}
+                        hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                      >
+                        <Ionicons name="share-outline" size={16} color={theme.colors.text} />
+                      </TouchableOpacity>
+
+                      <TouchableOpacity
+                        style={[styles.glassCircleBtn, post.isSaved && styles.glassCircleBtnSaved]}
+                        onPress={(e) => void handleToggleSave(post, e)}
+                        activeOpacity={0.75}
+                        hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                      >
+                        <Ionicons
+                          name={post.isSaved ? 'bookmark' : 'bookmark-outline'}
+                          size={16}
+                          color={post.isSaved ? theme.colors.accent : theme.colors.text}
+                        />
+                      </TouchableOpacity>
+                    </View>
+                  </View>
                 </TouchableOpacity>
-              </View>
-            </View>
-          )
+              );
+            })}
+          </View>
         ) : (
           <View style={styles.emptyState}>
             <View style={styles.emptyIconCircle}>
-              <Ionicons
-                name={activeTab === 'SAVED' ? 'bookmark-outline' : 'flame-outline'}
-                size={32}
-                color={VENT_RED}
-              />
+              <Text style={{ fontSize: 30 }}>🔥</Text>
             </View>
             <Text style={styles.emptyTitle}>
               {searchQuery
@@ -845,10 +1149,10 @@ export default function VentRoomScreen() {
             </Text>
             <Text style={styles.emptyText}>
               {searchQuery
-                ? 'Try clearing your search or checking a different airport tag.'
+                ? 'Try clearing your search or checking another airport tag.'
                 : activeTab === 'SAVED'
-                  ? 'Tap the bookmark icon on any vent to save it here for later.'
-                  : 'Be the first crew member to let off some steam anonymously.'}
+                  ? 'Bookmark any vent to keep it handy here.'
+                  : 'Drop the first anonymous vent — no comments, just crew support.'}
             </Text>
             {searchQuery || activeTab !== 'LATEST' ? (
               <TouchableOpacity
@@ -865,12 +1169,279 @@ export default function VentRoomScreen() {
                 style={styles.resetButton}
                 onPress={() => setIsModalVisible(true)}
               >
-                <Text style={styles.resetButtonText}>Post First Vent</Text>
+                <Text style={styles.resetButtonText}>Drop First Vent</Text>
               </TouchableOpacity>
             ) : null}
           </View>
         )}
       </ScrollView>
+
+      {/* FULL-SCREEN ANIMATED SWIPEABLE FOCUS SPOTLIGHT (In-Tree Overlay so iOS Share Works 100%!) */}
+      {focusedPost ? (() => {
+        const mood = getVentMood(focusedPost);
+        const heat = getHeatLevel(focusedPost.upvotes);
+        const tags = extractTags(focusedPost);
+        const isAnon = focusedPost.isAnonymous !== false;
+
+        return (
+          <Animated.View
+            style={[styles.focusOverlay, { opacity: focusBackdropOpacity }]}
+          >
+            {Platform.OS === 'ios' ? (
+              <BlurView intensity={90} tint="dark" style={StyleSheet.absoluteFill} />
+            ) : (
+              <View style={[StyleSheet.absoluteFill, { backgroundColor: 'rgba(6, 7, 13, 0.94)' }]} />
+            )}
+
+            {/* Top Spotlight Bar */}
+            <View style={[styles.focusTopBar, { paddingTop: insets.top + 8 }]}>
+              <View style={styles.focusProgressRow}>
+                {displayedPosts.slice(0, Math.min(displayedPosts.length, 10)).map((p, idx) => (
+                  <View
+                    key={p.id}
+                    style={[
+                      styles.focusProgressSeg,
+                      idx === focusedIndex && { backgroundColor: mood.accent },
+                    ]}
+                  />
+                ))}
+              </View>
+
+              <View style={styles.focusHeaderControls}>
+                <View style={[styles.moodPill, { backgroundColor: mood.accentSoft, borderColor: `${mood.accent}66` }]}>
+                  <Text style={styles.moodEmoji}>{mood.emoji}</Text>
+                  <Text style={[styles.moodPillText, { color: mood.accent }]}>
+                    {mood.label} · {(focusedIndex ?? 0) + 1}/{displayedPosts.length}
+                  </Text>
+                </View>
+
+                <View style={styles.focusTopBtns}>
+                  <TouchableOpacity
+                    style={styles.focusTopCircle}
+                    onPress={(e) => handleVentOptions(focusedPost, e)}
+                  >
+                    <Ionicons name="ellipsis-horizontal" size={18} color="#FFFFFF" />
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    style={styles.focusTopCircle}
+                    onPress={() => closeFocusCard(true)}
+                  >
+                    <Ionicons name="close" size={20} color="#FFFFFF" />
+                  </TouchableOpacity>
+                </View>
+              </View>
+            </View>
+
+            {/* Swipeable Animated Hero Card */}
+            <View style={styles.focusStage}>
+              <Animated.View
+                {...focusPanResponder.panHandlers}
+                style={[
+                  styles.focusCard,
+                  {
+                    borderColor: `${mood.accent}66`,
+                    transform: [
+                      { translateX: swipePan.x },
+                      { translateY: swipePan.y },
+                      { rotate: focusRotate },
+                      { scale: Animated.multiply(focusScale, focusDragScale) },
+                    ],
+                  },
+                ]}
+              >
+                <CardMoodBackdrop mood={mood} isDark={true} idKey={`focus-${focusedPost.id}`} />
+                <View style={[styles.focusCardTopGlow, { backgroundColor: mood.accent }]} />
+
+                <ScrollView
+                  showsVerticalScrollIndicator={false}
+                  contentContainerStyle={styles.focusCardScroll}
+                >
+                  <TouchableOpacity activeOpacity={1} onPress={handleFocusSurfaceTap}>
+                    <View style={styles.focusAuthorRow}>
+                      <View style={[styles.focusAvatar, { backgroundColor: mood.accentSoft, borderColor: `${mood.accent}66` }]}>
+                        <Ionicons name="flame" size={20} color={mood.accent} />
+                      </View>
+                      <View style={{ flex: 1 }}>
+                        <Text style={styles.focusAuthorName}>
+                          {isAnon ? 'Anonymous Crew' : focusedPost.authorName}
+                        </Text>
+                        <Text style={styles.focusAuthorMeta}>
+                          Verified Crew · {formatDistanceToNow(new Date(focusedPost.createdAt), { addSuffix: true })}
+                        </Text>
+                      </View>
+                      <View style={[styles.heatBadgePill, { borderColor: `${heat.color}66`, backgroundColor: `${heat.color}22` }]}>
+                        <Text style={[styles.heatBadgeText, { color: heat.color }]}>{heat.label}</Text>
+                      </View>
+                    </View>
+
+                    <Text style={styles.focusTitle}>{focusedPost.title}</Text>
+                    <Text style={styles.focusBody}>
+                      {renderStyledBody(focusedPost.content, mood.accent)}
+                    </Text>
+
+                    {focusedPost.videoUrl ? (
+                      <View style={styles.focusMediaWrap}>
+                        <VentVideoPlayer
+                          uri={focusedPost.videoUrl}
+                          durationSec={focusedPost.videoDurationSec}
+                          autoPlay
+                          showNativeControls
+                        />
+                      </View>
+                    ) : focusedPost.imageUrl ? (
+                      <View style={styles.focusMediaWrap}>
+                        <Image
+                          source={{ uri: focusedPost.imageUrl }}
+                          style={styles.focusMediaImage}
+                          resizeMode="cover"
+                        />
+                      </View>
+                    ) : null}
+
+                    {tags.length > 0 ? (
+                      <View style={styles.tagRow}>
+                        {tags.map((tag) => (
+                          <View
+                            key={tag}
+                            style={[
+                              styles.tagChip,
+                              /^#[A-Z]{3}$/.test(tag) && {
+                                backgroundColor: 'rgba(56, 189, 248, 0.16)',
+                                borderColor: 'rgba(56, 189, 248, 0.4)',
+                              },
+                            ]}
+                          >
+                            <Text
+                              style={[
+                                styles.tagChipText,
+                                { color: /^#[A-Z]{3}$/.test(tag) ? '#38BDF8' : '#CBD5E1' },
+                              ]}
+                            >
+                              {tag}
+                            </Text>
+                          </View>
+                        ))}
+                      </View>
+                    ) : null}
+                  </TouchableOpacity>
+                </ScrollView>
+
+                {/* Floating Flame Burst Particles */}
+                <View style={styles.burstLayer} pointerEvents="none">
+                  {bursts.map((b) => (
+                    <Animated.Text
+                      key={b.id}
+                      style={[
+                        styles.burstEmoji,
+                        {
+                          opacity: b.anim.interpolate({
+                            inputRange: [0, 0.2, 0.75, 1],
+                            outputRange: [0, 1, 0.9, 0],
+                          }),
+                          transform: [
+                            {
+                              translateX: b.anim.interpolate({
+                                inputRange: [0, 1],
+                                outputRange: [b.startX, b.driftX],
+                              }),
+                            },
+                            {
+                              translateY: b.anim.interpolate({
+                                inputRange: [0, 1],
+                                outputRange: [0, -170],
+                              }),
+                            },
+                            {
+                              scale: b.anim.interpolate({
+                                inputRange: [0, 0.3, 1],
+                                outputRange: [0.5, 1.35, 0.85],
+                              }),
+                            },
+                          ],
+                        },
+                      ]}
+                    >
+                      {b.emoji}
+                    </Animated.Text>
+                  ))}
+                </View>
+
+                {/* Tactile Focus Action Footer (Upvote Only, Share, Save — NO COMMENTS!) */}
+                <View style={styles.focusActionBar}>
+                  <Animated.View style={{ flex: 1, transform: [{ scale: flamePulseScale }] }}>
+                    <TouchableOpacity
+                      style={[
+                        styles.focusUpvoteBtn,
+                        {
+                          backgroundColor: focusedPost.isUpvoted ? mood.accent : 'rgba(255, 255, 255, 0.08)',
+                          borderColor: focusedPost.isUpvoted ? mood.accent : `${mood.accent}77`,
+                        },
+                      ]}
+                      activeOpacity={0.82}
+                      onPress={() => void handleToggleUpvote(focusedPost)}
+                    >
+                      <Ionicons
+                        name={focusedPost.isUpvoted ? 'flame' : 'flame-outline'}
+                        size={20}
+                        color={focusedPost.isUpvoted ? '#FFFFFF' : mood.accent}
+                      />
+                      <Text style={styles.focusUpvoteText}>
+                        {focusedPost.isUpvoted ? 'Felt This!' : 'Feel This'} · {focusedPost.upvotes}
+                      </Text>
+                    </TouchableOpacity>
+                  </Animated.View>
+
+                  <TouchableOpacity
+                    style={styles.focusIconBtn}
+                    activeOpacity={0.8}
+                    onPress={() => void handleShareVent(focusedPost)}
+                  >
+                    <Ionicons name="share-outline" size={20} color="#FFFFFF" />
+                  </TouchableOpacity>
+
+                  <TouchableOpacity
+                    style={[
+                      styles.focusIconBtn,
+                      focusedPost.isSaved && { borderColor: theme.colors.accent, backgroundColor: theme.colors.accent + '28' },
+                    ]}
+                    activeOpacity={0.8}
+                    onPress={() => void handleToggleSave(focusedPost)}
+                  >
+                    <Ionicons
+                      name={focusedPost.isSaved ? 'bookmark' : 'bookmark-outline'}
+                      size={20}
+                      color={focusedPost.isSaved ? theme.colors.accent : '#FFFFFF'}
+                    />
+                  </TouchableOpacity>
+                </View>
+              </Animated.View>
+            </View>
+
+            {/* Bottom Swipe Hints & Quick Prev/Next */}
+            <View style={[styles.focusFooterHints, { paddingBottom: Math.max(tabBarHeight, insets.bottom) + 12 }]}>
+              <TouchableOpacity
+                style={styles.focusStepPill}
+                onPress={() => stepFocusCard('prev')}
+                activeOpacity={0.8}
+              >
+                <Ionicons name="chevron-back" size={16} color="#FFFFFF" />
+              </TouchableOpacity>
+
+              <Text style={styles.focusHintText}>
+                Swipe left/right · Pull down to close · Double-tap 🔥
+              </Text>
+
+              <TouchableOpacity
+                style={styles.focusStepPill}
+                onPress={() => stepFocusCard('next')}
+                activeOpacity={0.8}
+              >
+                <Ionicons name="chevron-forward" size={16} color="#FFFFFF" />
+              </TouchableOpacity>
+            </View>
+          </Animated.View>
+        );
+      })() : null}
 
       <CreatePostModal
         visible={isModalVisible}
@@ -895,7 +1466,7 @@ const createStyles = (theme: AppTheme, isDark = true) =>
       paddingTop: 6,
       paddingBottom: 10,
       gap: 10,
-      backgroundColor: isDark ? 'rgba(12, 13, 21, 0.78)' : 'rgba(255, 255, 255, 0.88)',
+      backgroundColor: isDark ? 'rgba(12, 13, 21, 0.8)' : 'rgba(255, 255, 255, 0.9)',
       borderBottomWidth: StyleSheet.hairlineWidth,
       borderBottomColor: isDark ? 'rgba(255, 255, 255, 0.14)' : 'rgba(15, 23, 42, 0.08)',
     },
@@ -903,7 +1474,7 @@ const createStyles = (theme: AppTheme, isDark = true) =>
       flexDirection: 'row',
       alignItems: 'center',
       justifyContent: 'space-between',
-      gap: 10,
+      gap: 8,
     },
     titleCluster: {
       flexDirection: 'row',
@@ -913,7 +1484,7 @@ const createStyles = (theme: AppTheme, isDark = true) =>
     titleLine: {
       flexDirection: 'row',
       alignItems: 'center',
-      gap: 8,
+      gap: 7,
     },
     flameDot: {
       width: 30,
@@ -924,7 +1495,7 @@ const createStyles = (theme: AppTheme, isDark = true) =>
       justifyContent: 'center',
       shadowColor: VENT_RED,
       shadowOffset: { width: 0, height: 2 },
-      shadowOpacity: 0.45,
+      shadowOpacity: 0.5,
       shadowRadius: 6,
     },
     title: {
@@ -935,9 +1506,6 @@ const createStyles = (theme: AppTheme, isDark = true) =>
       letterSpacing: -0.4,
     },
     anonChip: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      gap: 4,
       paddingHorizontal: 8,
       paddingVertical: 3,
       borderRadius: 999,
@@ -946,18 +1514,18 @@ const createStyles = (theme: AppTheme, isDark = true) =>
       borderColor: 'rgba(255, 47, 58, 0.34)',
     },
     anonChipText: {
-      color: VENT_CORAL,
-      fontSize: 10.5,
-      fontWeight: '800',
+      color: '#FF6B72',
+      fontSize: 10,
+      fontWeight: '900',
     },
     topBarRight: {
       flexDirection: 'row',
       alignItems: 'center',
-      gap: 8,
+      gap: 7,
     },
     iconGlassBtn: {
-      width: 34,
-      height: 34,
+      width: 33,
+      height: 33,
       borderRadius: 17,
       alignItems: 'center',
       justifyContent: 'center',
@@ -965,26 +1533,30 @@ const createStyles = (theme: AppTheme, isDark = true) =>
       borderWidth: 1,
       borderColor: isDark ? 'rgba(255, 255, 255, 0.14)' : 'rgba(15, 23, 42, 0.08)',
     },
+    iconGlassBtnSoundOn: {
+      backgroundColor: 'rgba(255, 47, 58, 0.14)',
+      borderColor: 'rgba(255, 47, 58, 0.36)',
+    },
     iconGlassBtnActive: {
       backgroundColor: VENT_RED,
       borderColor: VENT_RED,
     },
     postVentBtn: {
-      height: 34,
+      height: 33,
       flexDirection: 'row',
       alignItems: 'center',
-      gap: 4,
-      paddingHorizontal: 14,
+      gap: 5,
+      paddingHorizontal: 13,
       borderRadius: 999,
       backgroundColor: VENT_RED,
       shadowColor: VENT_RED,
-      shadowOffset: { width: 0, height: 2 },
-      shadowOpacity: 0.4,
-      shadowRadius: 6,
+      shadowOffset: { width: 0, height: 3 },
+      shadowOpacity: 0.45,
+      shadowRadius: 8,
     },
     postVentBtnText: {
       color: '#FFFFFF',
-      fontSize: 13,
+      fontSize: 12.5,
       fontWeight: '900',
     },
     disabled: {
@@ -1008,12 +1580,6 @@ const createStyles = (theme: AppTheme, isDark = true) =>
       fontWeight: '600',
     },
     filterStrip: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      justifyContent: 'space-between',
-      gap: 8,
-    },
-    filterTabsRow: {
       flexDirection: 'row',
       alignItems: 'center',
       gap: 6,
@@ -1041,24 +1607,22 @@ const createStyles = (theme: AppTheme, isDark = true) =>
     filterPillTextActive: {
       color: '#FFFFFF',
     },
-    viewModeSegment: {
+    spotlightLaunchPill: {
+      marginLeft: 'auto',
       flexDirection: 'row',
       alignItems: 'center',
-      padding: 2,
+      gap: 4,
+      paddingHorizontal: 10,
+      paddingVertical: 6,
       borderRadius: 999,
-      backgroundColor: isDark ? 'rgba(255, 255, 255, 0.07)' : 'rgba(15, 23, 42, 0.06)',
+      backgroundColor: 'rgba(255, 47, 58, 0.14)',
       borderWidth: 1,
-      borderColor: isDark ? 'rgba(255, 255, 255, 0.12)' : 'rgba(15, 23, 42, 0.08)',
+      borderColor: 'rgba(255, 47, 58, 0.36)',
     },
-    viewSegBtn: {
-      width: 30,
-      height: 26,
-      borderRadius: 13,
-      alignItems: 'center',
-      justifyContent: 'center',
-    },
-    viewSegBtnActive: {
-      backgroundColor: VENT_RED,
+    spotlightLaunchText: {
+      color: '#FF6B72',
+      fontSize: 11.5,
+      fontWeight: '900',
     },
     scroll: {
       flex: 1,
@@ -1066,7 +1630,7 @@ const createStyles = (theme: AppTheme, isDark = true) =>
     scrollContent: {
       paddingHorizontal: 14,
       paddingTop: 12,
-      gap: 12,
+      gap: 13,
       maxWidth: 760,
       width: '100%',
       alignSelf: 'center',
@@ -1075,20 +1639,18 @@ const createStyles = (theme: AppTheme, isDark = true) =>
       flexDirection: 'row',
       alignItems: 'center',
       gap: 11,
-      paddingHorizontal: 14,
-      paddingVertical: 12,
-      borderRadius: 18,
-      backgroundColor: isDark ? 'rgba(255, 255, 255, 0.045)' : 'rgba(255, 255, 255, 0.92)',
+      paddingHorizontal: 13,
+      paddingVertical: 11,
+      borderRadius: 20,
+      backgroundColor: isDark ? 'rgba(255, 47, 58, 0.08)' : 'rgba(255, 255, 255, 0.96)',
       borderWidth: 1,
-      borderColor: isDark ? 'rgba(255, 47, 58, 0.28)' : 'rgba(255, 47, 58, 0.22)',
+      borderColor: isDark ? 'rgba(255, 47, 58, 0.32)' : 'rgba(255, 47, 58, 0.24)',
     },
     quickComposerAvatar: {
       width: 38,
       height: 38,
       borderRadius: 19,
-      backgroundColor: 'rgba(255, 47, 58, 0.14)',
-      borderWidth: 1,
-      borderColor: 'rgba(255, 47, 58, 0.32)',
+      backgroundColor: 'rgba(255, 47, 58, 0.16)',
       alignItems: 'center',
       justifyContent: 'center',
     },
@@ -1098,12 +1660,12 @@ const createStyles = (theme: AppTheme, isDark = true) =>
     },
     quickComposerPrompt: {
       color: theme.colors.text,
-      fontSize: 13.5,
-      fontWeight: '800',
+      fontSize: 13,
+      fontWeight: '900',
     },
     quickComposerSub: {
       color: theme.colors.textMuted,
-      fontSize: 11.5,
+      fontSize: 11,
       fontWeight: '600',
     },
     quickComposerIcons: {
@@ -1112,185 +1674,96 @@ const createStyles = (theme: AppTheme, isDark = true) =>
       gap: 6,
     },
     quickComposerBtn: {
-      width: 32,
-      height: 32,
+      width: 31,
+      height: 31,
       borderRadius: 16,
       backgroundColor: isDark ? 'rgba(255, 255, 255, 0.07)' : 'rgba(15, 23, 42, 0.06)',
       alignItems: 'center',
       justifyContent: 'center',
     },
     feedList: {
-      gap: 12,
+      gap: 14,
     },
-    socialCard: {
+    storyCard: {
       overflow: 'hidden',
-      borderRadius: 20,
-      padding: 15,
+      borderRadius: 24,
+      padding: 16,
       gap: 11,
-      backgroundColor: isDark ? 'rgba(22, 24, 36, 0.84)' : 'rgba(255, 255, 255, 0.96)',
       borderWidth: 1,
-      borderColor: isDark ? 'rgba(255, 255, 255, 0.12)' : 'rgba(15, 23, 42, 0.08)',
       shadowColor: '#000000',
-      shadowOffset: { width: 0, height: 6 },
-      shadowOpacity: isDark ? 0.28 : 0.06,
-      shadowRadius: 14,
-      elevation: 3,
+      shadowOffset: { width: 0, height: 10 },
+      shadowOpacity: isDark ? 0.35 : 0.08,
+      shadowRadius: 16,
+      elevation: 4,
     },
-    socialCardHot: {
-      borderColor: isDark ? 'rgba(255, 47, 58, 0.35)' : 'rgba(255, 47, 58, 0.25)',
-    },
-    deckCard: {
-      minHeight: 340,
-      padding: 18,
-      justifyContent: 'space-between',
-    },
-    cardAccentLine: {
+    storyAccentBar: {
       position: 'absolute',
       top: 0,
       left: 0,
       right: 0,
-      height: 2.5,
-      backgroundColor: VENT_RED,
-      opacity: 0.85,
+      height: 3,
     },
-    cardHeader: {
+    storyHeader: {
       flexDirection: 'row',
       alignItems: 'center',
       justifyContent: 'space-between',
-      gap: 10,
+      gap: 8,
     },
-    authorLeft: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      gap: 10,
-      flex: 1,
-    },
-    avatarRing: {
-      width: 40,
-      height: 40,
-      borderRadius: 20,
-      alignItems: 'center',
-      justifyContent: 'center',
-      backgroundColor: isDark ? 'rgba(56, 189, 248, 0.14)' : 'rgba(56, 189, 248, 0.12)',
-      borderWidth: 1,
-      borderColor: isDark ? 'rgba(56, 189, 248, 0.3)' : 'rgba(56, 189, 248, 0.25)',
-    },
-    avatarRingAnon: {
-      backgroundColor: 'rgba(255, 47, 58, 0.15)',
-      borderColor: 'rgba(255, 47, 58, 0.36)',
-    },
-    avatarImage: {
-      width: 38,
-      height: 38,
-      borderRadius: 19,
-    },
-    verifiedDot: {
-      position: 'absolute',
-      right: -1,
-      bottom: -1,
-      width: 15,
-      height: 15,
-      borderRadius: 8,
-      backgroundColor: '#10B981',
-      borderWidth: 1.5,
-      borderColor: isDark ? '#161824' : '#FFFFFF',
-      alignItems: 'center',
-      justifyContent: 'center',
-    },
-    authorMetaWrap: {
-      flex: 1,
-      gap: 2,
-    },
-    authorNameRow: {
+    moodPill: {
       flexDirection: 'row',
       alignItems: 'center',
       gap: 5,
-      flexWrap: 'nowrap',
+      paddingHorizontal: 10,
+      paddingVertical: 4,
+      borderRadius: 999,
+      borderWidth: 1,
     },
-    authorName: {
-      color: theme.colors.text,
-      fontSize: 14.5,
-      fontWeight: '800',
-      flexShrink: 1,
-    },
-    timeSeparator: {
-      color: theme.colors.textMuted,
+    moodEmoji: {
       fontSize: 12,
-      fontWeight: '700',
     },
-    timeText: {
-      color: theme.colors.textMuted,
-      fontSize: 12,
-      fontWeight: '700',
+    moodPillText: {
+      fontSize: 11,
+      fontWeight: '900',
+      letterSpacing: 0.2,
     },
-    hotPill: {
+    storyHeaderRight: {
       flexDirection: 'row',
       alignItems: 'center',
-      gap: 2,
-      paddingHorizontal: 6,
-      paddingVertical: 1.5,
-      borderRadius: 999,
-      backgroundColor: 'rgba(255, 159, 28, 0.16)',
-      borderWidth: 1,
-      borderColor: 'rgba(255, 159, 28, 0.35)',
+      gap: 4,
+      flexShrink: 1,
     },
-    hotPillText: {
-      color: '#FF9F1C',
-      fontSize: 10,
-      fontWeight: '900',
-    },
-    authorSub: {
+    storyMetaText: {
       color: theme.colors.textMuted,
       fontSize: 11.5,
-      fontWeight: '600',
+      fontWeight: '700',
     },
     moreBtn: {
-      width: 32,
-      height: 32,
-      borderRadius: 16,
+      width: 28,
+      height: 28,
+      borderRadius: 14,
       alignItems: 'center',
       justifyContent: 'center',
     },
-    cardBody: {
+    storyBody: {
       gap: 6,
     },
-    postTitle: {
+    storyTitle: {
       color: theme.colors.text,
-      fontSize: 17,
-      lineHeight: 22,
+      fontSize: 18.5,
+      lineHeight: 24,
       fontWeight: '900',
-      letterSpacing: -0.2,
+      letterSpacing: -0.3,
     },
-    deckPostTitle: {
-      fontSize: 20,
-      lineHeight: 26,
-    },
-    postContent: {
-      color: isDark ? 'rgba(236, 240, 250, 0.88)' : 'rgba(15, 23, 42, 0.84)',
+    storyContent: {
+      color: isDark ? 'rgba(238, 242, 252, 0.9)' : 'rgba(15, 23, 42, 0.85)',
       fontSize: 14.5,
       lineHeight: 21,
       fontWeight: '500',
     },
-    deckPostContent: {
-      fontSize: 15.5,
-      lineHeight: 23,
-    },
-    inlineHashtag: {
-      color: VENT_CORAL,
-      fontWeight: '800',
-    },
-    readMoreLink: {
-      color: VENT_CORAL,
-      fontSize: 12.5,
-      fontWeight: '800',
-      marginTop: 2,
-    },
     mediaWrap: {
-      borderRadius: 14,
+      borderRadius: 16,
       overflow: 'hidden',
-      backgroundColor: isDark ? 'rgba(255, 255, 255, 0.05)' : 'rgba(15, 23, 42, 0.04)',
-      borderWidth: 1,
-      borderColor: isDark ? 'rgba(255, 255, 255, 0.08)' : 'rgba(15, 23, 42, 0.06)',
+      backgroundColor: 'rgba(0, 0, 0, 0.2)',
     },
     mediaImage: {
       width: '100%',
@@ -1305,157 +1778,280 @@ const createStyles = (theme: AppTheme, isDark = true) =>
       paddingHorizontal: 9,
       paddingVertical: 4,
       borderRadius: 999,
-      backgroundColor: isDark ? 'rgba(255, 255, 255, 0.06)' : 'rgba(15, 23, 42, 0.05)',
+      backgroundColor: isDark ? 'rgba(255, 255, 255, 0.07)' : 'rgba(15, 23, 42, 0.05)',
       borderWidth: 1,
-      borderColor: isDark ? 'rgba(255, 255, 255, 0.11)' : 'rgba(15, 23, 42, 0.08)',
-    },
-    tagChipAirport: {
-      backgroundColor: 'rgba(56, 189, 248, 0.12)',
-      borderColor: 'rgba(56, 189, 248, 0.34)',
+      borderColor: isDark ? 'rgba(255, 255, 255, 0.12)' : 'rgba(15, 23, 42, 0.08)',
     },
     tagChipText: {
       color: theme.colors.textMuted,
       fontSize: 11,
       fontWeight: '800',
     },
-    tagChipTextAirport: {
-      color: '#38BDF8',
+    heatRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 8,
+      marginTop: 2,
+    },
+    heatTrack: {
+      flex: 1,
+      height: 4,
+      borderRadius: 2,
+      backgroundColor: isDark ? 'rgba(255, 255, 255, 0.09)' : 'rgba(15, 23, 42, 0.08)',
+      overflow: 'hidden',
+    },
+    heatFill: {
+      height: '100%',
+      borderRadius: 2,
+    },
+    heatLabel: {
+      fontSize: 10.5,
+      fontWeight: '900',
+      letterSpacing: 0.3,
     },
     actionBar: {
       flexDirection: 'row',
       alignItems: 'center',
       justifyContent: 'space-between',
-      paddingTop: 10,
-      marginTop: 2,
+      paddingTop: 8,
       borderTopWidth: StyleSheet.hairlineWidth,
-      borderTopColor: isDark ? 'rgba(255, 255, 255, 0.1)' : 'rgba(15, 23, 42, 0.08)',
+      borderTopColor: isDark ? 'rgba(255, 255, 255, 0.11)' : 'rgba(15, 23, 42, 0.08)',
     },
-    actionBarLeft: {
+    flameVoteBtn: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 6,
+      paddingHorizontal: 14,
+      paddingVertical: 8,
+      borderRadius: 999,
+      backgroundColor: isDark ? 'rgba(255, 255, 255, 0.08)' : 'rgba(15, 23, 42, 0.05)',
+      borderWidth: 1,
+      borderColor: isDark ? 'rgba(255, 255, 255, 0.14)' : 'rgba(15, 23, 42, 0.1)',
+    },
+    flameVoteText: {
+      fontSize: 13,
+      fontWeight: '900',
+    },
+    actionRightCluster: {
       flexDirection: 'row',
       alignItems: 'center',
       gap: 8,
     },
-    actionBarRight: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      gap: 6,
-    },
-    actionPill: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      gap: 5,
-      paddingHorizontal: 11,
-      paddingVertical: 6,
-      borderRadius: 999,
-      backgroundColor: isDark ? 'rgba(255, 255, 255, 0.055)' : 'rgba(15, 23, 42, 0.045)',
-      borderWidth: 1,
-      borderColor: isDark ? 'rgba(255, 255, 255, 0.09)' : 'rgba(15, 23, 42, 0.07)',
-    },
-    actionPillFlameActive: {
-      backgroundColor: 'rgba(255, 47, 58, 0.16)',
-      borderColor: 'rgba(255, 47, 58, 0.44)',
-    },
-    actionPillText: {
-      color: theme.colors.textMuted,
-      fontSize: 12.5,
-      fontWeight: '800',
-    },
-    actionPillTextFlame: {
-      color: VENT_RED,
-    },
-    actionIconBtn: {
-      width: 32,
-      height: 32,
-      borderRadius: 16,
+    glassCircleBtn: {
+      width: 36,
+      height: 36,
+      borderRadius: 18,
       alignItems: 'center',
       justifyContent: 'center',
-      backgroundColor: isDark ? 'rgba(255, 255, 255, 0.05)' : 'rgba(15, 23, 42, 0.04)',
+      backgroundColor: isDark ? 'rgba(255, 255, 255, 0.07)' : 'rgba(15, 23, 42, 0.05)',
+      borderWidth: 1,
+      borderColor: isDark ? 'rgba(255, 255, 255, 0.12)' : 'rgba(15, 23, 42, 0.08)',
     },
-    bookmarkBtn: {
+    glassCircleBtnSaved: {
+      backgroundColor: theme.colors.accent + '22',
+      borderColor: theme.colors.accent + '66',
+    },
+
+    // FULL-SCREEN ANIMATED FOCUS SPOTLIGHT STYLES
+    focusOverlay: {
+      ...StyleSheet.absoluteFillObject,
+      zIndex: 999,
+      justifyContent: 'space-between',
+    },
+    focusTopBar: {
+      paddingHorizontal: 16,
+      gap: 10,
+      zIndex: 2,
+    },
+    focusProgressRow: {
+      flexDirection: 'row',
+      gap: 5,
+    },
+    focusProgressSeg: {
+      flex: 1,
+      height: 3,
+      borderRadius: 2,
+      backgroundColor: 'rgba(255, 255, 255, 0.2)',
+    },
+    focusHeaderControls: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+    },
+    focusTopBtns: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 8,
+    },
+    focusTopCircle: {
+      width: 36,
+      height: 36,
+      borderRadius: 18,
+      alignItems: 'center',
+      justifyContent: 'center',
+      backgroundColor: 'rgba(255, 255, 255, 0.12)',
+      borderWidth: 1,
+      borderColor: 'rgba(255, 255, 255, 0.2)',
+    },
+    focusStage: {
+      flex: 1,
+      paddingHorizontal: 16,
+      paddingVertical: 14,
+      justifyContent: 'center',
+    },
+    focusCard: {
+      maxHeight: SCREEN_HEIGHT * 0.72,
+      minHeight: SCREEN_HEIGHT * 0.52,
+      borderRadius: 30,
+      overflow: 'hidden',
+      borderWidth: 1.5,
+      shadowColor: '#000',
+      shadowOffset: { width: 0, height: 18 },
+      shadowOpacity: 0.55,
+      shadowRadius: 28,
+      elevation: 12,
+    },
+    focusCardTopGlow: {
+      position: 'absolute',
+      top: 0,
+      left: 0,
+      right: 0,
+      height: 4,
+      zIndex: 3,
+    },
+    focusCardScroll: {
+      padding: 22,
+      gap: 14,
+    },
+    focusAuthorRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 11,
+      marginBottom: 14,
+    },
+    focusAvatar: {
+      width: 44,
+      height: 44,
+      borderRadius: 22,
+      borderWidth: 1,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    focusAuthorName: {
+      color: '#FFFFFF',
+      fontSize: 15.5,
+      fontWeight: '900',
+    },
+    focusAuthorMeta: {
+      color: 'rgba(226, 232, 240, 0.72)',
+      fontSize: 12,
+      fontWeight: '600',
+      marginTop: 1,
+    },
+    heatBadgePill: {
+      paddingHorizontal: 9,
+      paddingVertical: 4,
+      borderRadius: 999,
+      borderWidth: 1,
+    },
+    heatBadgeText: {
+      fontSize: 10.5,
+      fontWeight: '900',
+    },
+    focusTitle: {
+      color: '#FFFFFF',
+      fontSize: 24,
+      lineHeight: 30,
+      fontWeight: '900',
+      letterSpacing: -0.4,
+      marginBottom: 12,
+    },
+    focusBody: {
+      color: 'rgba(241, 245, 249, 0.92)',
+      fontSize: 16.5,
+      lineHeight: 25,
+      fontWeight: '500',
+      marginBottom: 16,
+    },
+    focusMediaWrap: {
+      borderRadius: 18,
+      overflow: 'hidden',
+      marginBottom: 14,
+    },
+    focusMediaImage: {
+      width: '100%',
+      aspectRatio: 16 / 10,
+    },
+    burstLayer: {
+      position: 'absolute',
+      left: 0,
+      right: 0,
+      bottom: 72,
+      alignItems: 'center',
+      justifyContent: 'center',
+      zIndex: 20,
+    },
+    burstEmoji: {
+      position: 'absolute',
+      fontSize: 26,
+    },
+    focusActionBar: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 10,
+      paddingHorizontal: 18,
+      paddingVertical: 14,
+      borderTopWidth: StyleSheet.hairlineWidth,
+      borderTopColor: 'rgba(255, 255, 255, 0.14)',
+      backgroundColor: 'rgba(10, 11, 18, 0.55)',
+    },
+    focusUpvoteBtn: {
+      height: 48,
+      borderRadius: 24,
+      borderWidth: 1.5,
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: 8,
+    },
+    focusUpvoteText: {
+      color: '#FFFFFF',
+      fontSize: 15,
+      fontWeight: '900',
+    },
+    focusIconBtn: {
+      width: 48,
+      height: 48,
+      borderRadius: 24,
+      alignItems: 'center',
+      justifyContent: 'center',
+      backgroundColor: 'rgba(255, 255, 255, 0.1)',
+      borderWidth: 1,
+      borderColor: 'rgba(255, 255, 255, 0.18)',
+    },
+    focusFooterHints: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      paddingHorizontal: 18,
+      gap: 10,
+    },
+    focusStepPill: {
       width: 34,
       height: 34,
       borderRadius: 17,
       alignItems: 'center',
       justifyContent: 'center',
-      backgroundColor: isDark ? 'rgba(255, 255, 255, 0.05)' : 'rgba(15, 23, 42, 0.04)',
+      backgroundColor: 'rgba(255, 255, 255, 0.12)',
+      borderWidth: 1,
+      borderColor: 'rgba(255, 255, 255, 0.2)',
     },
-    bookmarkBtnActive: {
-      backgroundColor: theme.colors.accent + '1E',
-    },
-    deckWrap: {
-      gap: 12,
-    },
-    deckProgressRow: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      gap: 10,
-      paddingHorizontal: 2,
-    },
-    deckProgressTrack: {
+    focusHintText: {
       flex: 1,
-      height: 4,
-      borderRadius: 2,
-      backgroundColor: isDark ? 'rgba(255, 255, 255, 0.1)' : 'rgba(15, 23, 42, 0.1)',
-      overflow: 'hidden',
-    },
-    deckProgressFill: {
-      height: '100%',
-      borderRadius: 2,
-      backgroundColor: VENT_RED,
-    },
-    deckCounter: {
-      color: theme.colors.textMuted,
-      fontSize: 11.5,
-      fontWeight: '800',
-    },
-    deckTapHint: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      justifyContent: 'center',
-      gap: 6,
-      paddingTop: 4,
-    },
-    deckTapHintText: {
-      color: theme.colors.textMuted,
+      textAlign: 'center',
+      color: 'rgba(226, 232, 240, 0.72)',
       fontSize: 11.5,
       fontWeight: '700',
-    },
-    deckNavRow: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      gap: 8,
-    },
-    deckNavBtn: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      justifyContent: 'center',
-      gap: 4,
-      paddingHorizontal: 14,
-      paddingVertical: 11,
-      borderRadius: 14,
-      backgroundColor: isDark ? 'rgba(255, 255, 255, 0.06)' : 'rgba(15, 23, 42, 0.06)',
-      borderWidth: 1,
-      borderColor: isDark ? 'rgba(255, 255, 255, 0.12)' : 'rgba(15, 23, 42, 0.08)',
-    },
-    deckNavBtnText: {
-      color: theme.colors.text,
-      fontSize: 13,
-      fontWeight: '800',
-    },
-    deckOpenThreadBtn: {
-      flex: 1,
-      flexDirection: 'row',
-      alignItems: 'center',
-      justifyContent: 'center',
-      gap: 6,
-      paddingVertical: 11,
-      borderRadius: 14,
-      backgroundColor: VENT_RED,
-    },
-    deckOpenThreadText: {
-      color: '#FFFFFF',
-      fontSize: 13,
-      fontWeight: '900',
     },
     emptyState: {
       minHeight: 280,
@@ -1465,15 +2061,14 @@ const createStyles = (theme: AppTheme, isDark = true) =>
       paddingHorizontal: 24,
     },
     emptyIconCircle: {
-      width: 64,
-      height: 64,
-      borderRadius: 32,
+      width: 68,
+      height: 68,
+      borderRadius: 34,
       backgroundColor: 'rgba(255, 47, 58, 0.14)',
       borderWidth: 1,
-      borderColor: 'rgba(255, 47, 58, 0.3)',
+      borderColor: 'rgba(255, 47, 58, 0.34)',
       alignItems: 'center',
       justifyContent: 'center',
-      marginBottom: 4,
     },
     emptyTitle: {
       color: theme.colors.text,
@@ -1490,7 +2085,7 @@ const createStyles = (theme: AppTheme, isDark = true) =>
     },
     resetButton: {
       backgroundColor: VENT_RED,
-      paddingHorizontal: 18,
+      paddingHorizontal: 20,
       paddingVertical: 10,
       borderRadius: 999,
       marginTop: 6,
