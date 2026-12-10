@@ -4147,422 +4147,513 @@ export default function MapScreen() {
         </TouchableOpacity>
       ) : null}
 
-          {recenterTarget && !isUtilityPanelVisible && !isNavigating && (
+      {/* Unified Responsive Bottom Map Dock — keeps Apple Maps, Live Tracker, Search & Report Intel ALWAYS visible above/below any open card with ZERO overlap! */}
+      {!isNavigating && !isUtilityPanelVisible && !isAdjustingAlertPin && (
         <View
           pointerEvents="box-none"
           style={[
-            styles.mapActionStack,
-            { bottom: actionBottom },
-            (selectedLocation || selectedPublicCrew) && styles.mapActionStackRaised,
-            (selectedLocation || selectedPublicCrew) && { bottom: actionRaisedBottom },
+            styles.bottomMapDock,
+            { bottom: keyboardHeight > 0 ? keyboardHeight + 8 : tabBarHeight + 10 },
           ]}
         >
-          {!selectedLocation && !selectedPublicCrew && (
-            <TouchableOpacity
-              style={[styles.mapActionButton, styles.mapActionButtonGlass, { borderColor: 'rgba(129, 140, 248, 0.55)' }]}
-              activeOpacity={0.82}
-              onPress={() => {
-                const label = encodeURIComponent(`${activeAirportCode} Airport`);
-                const url = Platform.OS === 'ios'
-                  ? `maps://?q=${label}&ll=${activeAirportCenter.latitude},${activeAirportCenter.longitude}`
-                  : `https://www.google.com/maps/search/?api=1&query=${label}`;
-                Linking.openURL(url).catch(() => {
-                  RNAlert.alert('Error', 'Unable to open native Maps app.');
-                });
-              }}
-            >
-              {Platform.OS === 'ios' ? (
-                <BlurView intensity={60} tint={isDark ? 'dark' : 'light'} style={StyleSheet.absoluteFill} />
-              ) : null}
-              <Ionicons name="map" size={15} color="#A5B4FC" />
-              <Text style={[styles.mapActionText, { color: theme.colors.text }]}>
-                {Platform.OS === 'ios' ? 'Apple Maps' : 'Google Maps'}
-              </Text>
-            </TouchableOpacity>
-          )}
-          {userLocation && !isMapboxActive ? (
-            <TouchableOpacity
-              style={styles.mapActionButton}
-              onPress={() => focusMap(userLocation, USER_DELTA)}
-            >
-              <Ionicons name="navigate" size={16} color={theme.colors.background} />
-              <Text style={styles.mapActionText}>Me</Text>
-            </TouchableOpacity>
-          ) : null}
-          {!isMapboxActive && (
-            <TouchableOpacity
-              style={[styles.mapActionButton, styles.mapActionButtonSecondary]}
-              onPress={() => focusMap(recenterTarget, displayMode === 'AIRPORT' ? HUB_DELTA : RADIUS_DELTA)}
-            >
-              <Ionicons name="airplane-outline" size={16} color={theme.colors.background} />
-              <Text style={styles.mapActionText}>{activeAirportCode}</Text>
-            </TouchableOpacity>
-          )}
-          {!isMapboxActive && (
-            <TouchableOpacity
-              style={styles.mapActionButton}
-              onPress={() => {
-                const nextMode = displayMode === 'AIRPORT' ? 'RADIUS' : 'AIRPORT';
-                handleSelectDisplayMode(nextMode);
-                focusMap(recenterTarget, nextMode === 'AIRPORT' ? HUB_DELTA : RADIUS_DELTA);
-              }}
-            >
-              <Ionicons
-                name={displayMode === 'AIRPORT' ? 'map-outline' : 'business-outline'}
-                size={16}
-                color={theme.colors.background}
-              />
-              <Text style={styles.mapActionText}>
-                {displayMode === 'AIRPORT' ? 'Radius' : 'Terminal'}
-              </Text>
-            </TouchableOpacity>
-          )}
-          <TouchableOpacity
-            style={[styles.mapActionButton, styles.mapActionButtonGlass, { borderColor: 'rgba(255, 77, 109, 0.55)' }]}
-            activeOpacity={0.82}
-            onPress={() => setIsFlightTrackerVisible(true)}
-          >
-            {Platform.OS === 'ios' ? (
-              <BlurView intensity={60} tint={isDark ? 'dark' : 'light'} style={StyleSheet.absoluteFill} />
-            ) : null}
-            <Ionicons name="airplane" size={15} color="#FF5C7A" style={{ transform: [{ rotate: '45deg' }] }} />
-            <Text style={[styles.mapActionText, { color: theme.colors.text }]}>Live Tracker</Text>
-          </TouchableOpacity>
-          {isDualScreenOpen && (
-            <TouchableOpacity
+          {/* Row 1: Right-aligned Apple Maps & Live Tracker pills — always visible & auto-positioned cleanly above any open card */}
+          {recenterTarget && keyboardHeight === 0 && (
+            <View
+              pointerEvents="box-none"
               style={[
-                styles.mapActionButton,
-                { backgroundColor: isDuoDeckOpen ? theme.colors.accent : (isDark ? 'rgba(255,255,255,0.1)' : 'rgba(0,0,0,0.08)') },
+                styles.bottomActionPillStrip,
+                (selectedLocation || selectedPublicCrew) && styles.bottomActionPillStripHorizontal,
               ]}
-              onPress={() => {
-                setIsDuoDeckOpen((prev) => !prev);
-                setIsDirectoryExpanded(!isDuoDeckOpen);
-              }}
             >
-              <Ionicons
-                name="browsers-outline"
-                size={16}
-                color={isDuoDeckOpen ? '#000000' : theme.colors.text}
-              />
-              <Text style={[styles.mapActionText, { color: isDuoDeckOpen ? '#000000' : theme.colors.text }]}>
-                {isDuoDeckOpen ? 'Duo Deck: ON' : 'Duo Deck: OFF'}
-              </Text>
-            </TouchableOpacity>
+              <TouchableOpacity
+                style={[styles.mapActionButton, styles.mapActionButtonGlass, { borderColor: 'rgba(129, 140, 248, 0.55)' }]}
+                activeOpacity={0.82}
+                onPress={() => {
+                  if (selectedLocation) {
+                    openNativeMapsDirectly(selectedLocation.name, selectedLocation.coordinate);
+                    return;
+                  }
+                  const label = encodeURIComponent(`${activeAirportCode} Airport`);
+                  const url = Platform.OS === 'ios'
+                    ? `maps://?q=${label}&ll=${activeAirportCenter.latitude},${activeAirportCenter.longitude}`
+                    : `https://www.google.com/maps/search/?api=1&query=${label}`;
+                  Linking.openURL(url).catch(() => {
+                    RNAlert.alert('Error', 'Unable to open native Maps app.');
+                  });
+                }}
+              >
+                {Platform.OS === 'ios' ? (
+                  <BlurView intensity={60} tint={isDark ? 'dark' : 'light'} style={StyleSheet.absoluteFill} />
+                ) : null}
+                <Ionicons name="map" size={14} color="#A5B4FC" />
+                <Text style={[styles.mapActionText, { color: theme.colors.text }]}>
+                  {Platform.OS === 'ios' ? 'Apple Maps' : 'Google Maps'}
+                </Text>
+              </TouchableOpacity>
+              {userLocation && !isMapboxActive ? (
+                <TouchableOpacity
+                  style={styles.mapActionButton}
+                  onPress={() => focusMap(userLocation, USER_DELTA)}
+                >
+                  <Ionicons name="navigate" size={16} color={theme.colors.background} />
+                  <Text style={styles.mapActionText}>Me</Text>
+                </TouchableOpacity>
+              ) : null}
+              {!isMapboxActive && (
+                <TouchableOpacity
+                  style={[styles.mapActionButton, styles.mapActionButtonSecondary]}
+                  onPress={() => focusMap(recenterTarget, displayMode === 'AIRPORT' ? HUB_DELTA : RADIUS_DELTA)}
+                >
+                  <Ionicons name="airplane-outline" size={16} color={theme.colors.background} />
+                  <Text style={styles.mapActionText}>{activeAirportCode}</Text>
+                </TouchableOpacity>
+              )}
+              {!isMapboxActive && (
+                <TouchableOpacity
+                  style={styles.mapActionButton}
+                  onPress={() => {
+                    const nextMode = displayMode === 'AIRPORT' ? 'RADIUS' : 'AIRPORT';
+                    handleSelectDisplayMode(nextMode);
+                    focusMap(recenterTarget, nextMode === 'AIRPORT' ? HUB_DELTA : RADIUS_DELTA);
+                  }}
+                >
+                  <Ionicons
+                    name={displayMode === 'AIRPORT' ? 'map-outline' : 'business-outline'}
+                    size={16}
+                    color={theme.colors.background}
+                  />
+                  <Text style={styles.mapActionText}>
+                    {displayMode === 'AIRPORT' ? 'Radius' : 'Terminal'}
+                  </Text>
+                </TouchableOpacity>
+              )}
+              <TouchableOpacity
+                style={[styles.mapActionButton, styles.mapActionButtonGlass, { borderColor: 'rgba(255, 77, 109, 0.55)' }]}
+                activeOpacity={0.82}
+                onPress={() => setIsFlightTrackerVisible(true)}
+              >
+                {Platform.OS === 'ios' ? (
+                  <BlurView intensity={60} tint={isDark ? 'dark' : 'light'} style={StyleSheet.absoluteFill} />
+                ) : null}
+                <Ionicons name="airplane" size={14} color="#FF5C7A" style={{ transform: [{ rotate: '45deg' }] }} />
+                <Text style={[styles.mapActionText, { color: theme.colors.text }]}>Live Tracker</Text>
+              </TouchableOpacity>
+              {isDualScreenOpen && (
+                <TouchableOpacity
+                  style={[
+                    styles.mapActionButton,
+                    { backgroundColor: isDuoDeckOpen ? theme.colors.accent : (isDark ? 'rgba(255,255,255,0.1)' : 'rgba(0,0,0,0.08)') },
+                  ]}
+                  onPress={() => {
+                    setIsDuoDeckOpen((prev) => !prev);
+                    setIsDirectoryExpanded(!isDuoDeckOpen);
+                  }}
+                >
+                  <Ionicons
+                    name="browsers-outline"
+                    size={16}
+                    color={isDuoDeckOpen ? '#000000' : theme.colors.text}
+                  />
+                  <Text style={[styles.mapActionText, { color: isDuoDeckOpen ? '#000000' : theme.colors.text }]}>
+                    {isDuoDeckOpen ? 'Duo Deck: ON' : 'Duo Deck: OFF'}
+                  </Text>
+                </TouchableOpacity>
+              )}
+            </View>
+          )}
+
+          {/* Row 2: Active Public Crew Mingle Card OR Active Liquid Glass Place Card */}
+          {keyboardHeight === 0 && selectedPublicCrew && !selectedLocation ? (() => {
+            const minsAgo = Math.max(
+              1,
+              Math.round((Date.now() - new Date(selectedPublicCrew.updatedAt).getTime()) / 60000)
+            );
+            const activeLabel = minsAgo < 2 ? 'Active just now' : `Active ${minsAgo}m ago`;
+            const crewDist = userLocation
+              ? (() => {
+                  const miles = getDistanceMiles(userLocation, {
+                    latitude: selectedPublicCrew.latitude,
+                    longitude: selectedPublicCrew.longitude,
+                  });
+                  if (miles > 15) return null;
+                  const meters = Math.round(miles * 1609.34);
+                  return meters < 1000 ? `${meters}m away` : `${miles.toFixed(1)} mi away`;
+                })()
+              : null;
+            const initials = (selectedPublicCrew.fullName || 'YC')
+              .trim()
+              .split(/\s+/)
+              .filter(Boolean)
+              .slice(0, 2)
+              .map((w) => w[0]?.toUpperCase() || '')
+              .join('') || 'YC';
+
+            return (
+              <View style={styles.selectedLocationCardDock}>
+                {Platform.OS === 'ios' ? (
+                  <BlurView intensity={78} tint={isDark ? 'dark' : 'light'} style={StyleSheet.absoluteFill} />
+                ) : null}
+                <View style={[styles.selectedCardAccentBar, { backgroundColor: '#10B981' }]} />
+
+                <View style={styles.selectedCardHeader}>
+                  <View style={styles.crewMingleAvatarWrap}>
+                    {selectedPublicCrew.avatarUri ? (
+                      <Image source={{ uri: selectedPublicCrew.avatarUri }} style={styles.crewMingleAvatar} />
+                    ) : (
+                      <View style={styles.crewMingleAvatarFallback}>
+                        <Text style={styles.crewMingleAvatarText}>{initials}</Text>
+                      </View>
+                    )}
+                    <View style={styles.crewMingleOnlineDot} />
+                  </View>
+
+                  <View style={styles.selectedCardTitleWrap}>
+                    <View style={styles.selectedCardCategoryRow}>
+                      <Text style={[styles.selectedCardCategory, { color: '#10B981' }]}>
+                        {selectedPublicCrew.roleLabel}
+                      </Text>
+                      <Text style={styles.selectedCardLabelBadge}>{selectedPublicCrew.baseAirport} Base</Text>
+                      {crewDist ? <Text style={styles.selectedCardLabelBadge}>{crewDist}</Text> : null}
+                    </View>
+                    <Text style={styles.selectedCardTitle} numberOfLines={1}>
+                      {selectedPublicCrew.fullName}
+                    </Text>
+                    <Text style={styles.crewMingleSub} numberOfLines={1}>
+                      {selectedPublicCrew.airline} · {activeLabel}
+                    </Text>
+                  </View>
+
+                  <TouchableOpacity
+                    style={styles.selectedCardCloseButton}
+                    onPress={() => setSelectedPublicCrew(null)}
+                    hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+                  >
+                    <Ionicons name="close" size={18} color={theme.colors.textMuted} />
+                  </TouchableOpacity>
+                </View>
+
+                <View style={styles.selectedCardActions}>
+                  <TouchableOpacity
+                    style={[styles.actionPrimaryButton, { backgroundColor: '#10B981' }]}
+                    onPress={() => {
+                      setSelectedPublicCrew(null);
+                      router.push('/chat');
+                    }}
+                  >
+                    <Ionicons name="chatbubbles" size={15} color="#FFFFFF" />
+                    <Text style={styles.actionPrimaryText}>Say Hi in Crew Chat</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    style={styles.actionSecondaryButton}
+                    onPress={() => {
+                      focusMap(
+                        {
+                          latitude: selectedPublicCrew.latitude,
+                          longitude: selectedPublicCrew.longitude,
+                        },
+                        DETAIL_DELTA
+                      );
+                    }}
+                  >
+                    <Ionicons name="locate-outline" size={15} color={theme.colors.text} />
+                    <Text style={styles.actionSecondaryText}>Focus</Text>
+                  </TouchableOpacity>
+                </View>
+              </View>
+            );
+          })() : null}
+
+          {keyboardHeight === 0 && selectedLocation ? (() => {
+            const isUtil = isUtilityNavigationSpot(selectedLocation);
+            const spotMeta: { label: string; icon: keyof typeof Ionicons.glyphMap; color: string } = isUtil
+              ? { label: 'Terminal Access', icon: 'swap-vertical', color: '#94A3B8' }
+              : selectedLocation.airportCoreKind === 'BAGGAGE'
+                ? { label: 'Baggage Claim', icon: 'briefcase', color: '#FB923C' }
+                : selectedLocation.airportCoreKind === 'SHUTTLE'
+                  ? { label: 'Transit & Rail', icon: 'train', color: '#38BDF8' }
+                  : selectedLocation.airportCoreKind === 'GROUND'
+                    ? { label: 'Ground Transport', icon: 'car-sport', color: '#C084FC' }
+                    : selectedLocation.airportCoreKind === 'SECURITY'
+                      ? { label: 'TSA / Security', icon: 'shield-checkmark', color: '#FF6B6B' }
+                      : selectedLocation.type === LocationType.RESTAURANT
+                        ? { label: 'Dining', icon: 'restaurant', color: '#10B981' }
+                        : selectedLocation.type === LocationType.COFFEE
+                          ? { label: 'Coffee & Bakery', icon: 'cafe', color: '#F59E0B' }
+                          : selectedLocation.type === LocationType.SHOPPING
+                            ? { label: 'Shops & Retail', icon: 'bag-handle', color: '#C084FC' }
+                            : selectedLocation.type === LocationType.LOUNGE
+                              ? { label: 'Crew Lounge', icon: 'bed', color: '#FFD166' }
+                              : { label: getLocationTypeLabel(selectedLocation.type), icon: 'location', color: theme.colors.accent };
+
+            const rawLevel = (selectedLocation.level || '').trim();
+            const levelBadge = rawLevel
+              ? /^(level|gates?|platform|tunnel|concourse|post-security)/i.test(rawLevel)
+                ? rawLevel
+                : `Level ${rawLevel}`
+              : '';
+
+            const walkInfo = (() => {
+              if (!userLocation) return null;
+              const miles = getDistanceMiles(userLocation, selectedLocation.coordinate);
+              if (miles > 4) return null;
+              const meters = Math.round(miles * 1609.34);
+              const mins = Math.max(1, Math.round(meters / 75));
+              return meters < 1000 ? `${mins} min walk · ${meters}m` : `${mins} min walk · ${miles.toFixed(1)} mi`;
+            })();
+
+            const todayHours = selectedLocation.currentOpeningHoursText?.[0] || null;
+            const infoText =
+              selectedLocation.crewTip ||
+              selectedLocation.categorySummary ||
+              selectedLocation.crewIntelSummary ||
+              '';
+
+            return (
+              <View style={styles.selectedLocationCardDock}>
+                {Platform.OS === 'ios' ? (
+                  <BlurView intensity={78} tint={isDark ? 'dark' : 'light'} style={StyleSheet.absoluteFill} />
+                ) : null}
+                <View style={[styles.selectedCardAccentBar, { backgroundColor: spotMeta.color }]} />
+
+                <View style={styles.selectedCardHeader}>
+                  <View style={[styles.selectedCardIconBadge, { backgroundColor: `${spotMeta.color}22`, borderColor: `${spotMeta.color}55` }]}>
+                    <Ionicons name={spotMeta.icon} size={17} color={spotMeta.color} />
+                  </View>
+
+                  <View style={styles.selectedCardTitleWrap}>
+                    <View style={styles.selectedCardCategoryRow}>
+                      <Text style={[styles.selectedCardCategory, { color: spotMeta.color }]}>
+                        {spotMeta.label}
+                      </Text>
+                      {levelBadge ? (
+                        <Text style={styles.selectedCardLabelBadge}>{levelBadge}</Text>
+                      ) : null}
+                      {selectedLocation.zone && selectedLocation.zone !== 'ALL' ? (
+                        <Text style={styles.selectedCardLabelBadge}>{selectedLocation.zone}</Text>
+                      ) : null}
+                    </View>
+                    <Text style={styles.selectedCardTitle} numberOfLines={1}>
+                      {selectedLocation.name}
+                    </Text>
+                  </View>
+
+                  <TouchableOpacity
+                    style={styles.selectedCardCloseButton}
+                    onPress={() => setSelectedLocation(null)}
+                    hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+                  >
+                    <Ionicons name="close" size={18} color={theme.colors.textMuted} />
+                  </TouchableOpacity>
+                </View>
+
+                <View style={styles.selectedCardBody}>
+                  <View style={styles.selectedMetaChipsRow}>
+                    {selectedLocation.rating && selectedLocation.rating > 0 ? (
+                      <View style={styles.selectedMetaChip}>
+                        <Ionicons name="star" size={12} color="#FFD166" />
+                        <Text style={styles.selectedMetaChipText}>
+                          {selectedLocation.rating.toFixed(1)}
+                          {selectedLocation.reviewCount ? ` (${selectedLocation.reviewCount})` : ''}
+                        </Text>
+                      </View>
+                    ) : null}
+
+                    {walkInfo ? (
+                      <View style={[styles.selectedMetaChip, styles.selectedMetaChipAccent]}>
+                        <Ionicons name="walk-outline" size={12} color={theme.colors.accent} />
+                        <Text style={[styles.selectedMetaChipText, { color: theme.colors.accent }]}>{walkInfo}</Text>
+                      </View>
+                    ) : null}
+
+                    {selectedLocation.priceLevel ? (
+                      <View style={styles.selectedMetaChip}>
+                        <Text style={styles.selectedMetaChipText}>{selectedLocation.priceLevel}</Text>
+                      </View>
+                    ) : null}
+
+                    {selectedLocation.phoneNumber ? (
+                      <TouchableOpacity
+                        style={styles.selectedMetaChip}
+                        onPress={() => void Linking.openURL(`tel:${selectedLocation.phoneNumber}`)}
+                      >
+                        <Ionicons name="call-outline" size={12} color="#10B981" />
+                        <Text style={[styles.selectedMetaChipText, { color: '#10B981' }]}>Call</Text>
+                      </TouchableOpacity>
+                    ) : null}
+                  </View>
+
+                  {selectedLocation.address ? (
+                    <Text style={styles.selectedCardAddress} numberOfLines={1}>
+                      {selectedLocation.address}
+                      {todayHours ? ` · ${todayHours}` : ''}
+                    </Text>
+                  ) : null}
+
+                  {infoText ? (
+                    <View style={styles.crewNoteBubble}>
+                      <Ionicons name="information-circle-outline" size={14} color={spotMeta.color} style={{ marginTop: 1 }} />
+                      <Text style={styles.crewNoteText} numberOfLines={2}>
+                        {infoText}
+                      </Text>
+                    </View>
+                  ) : null}
+                </View>
+
+                <View style={styles.selectedCardActions}>
+                  {selectedLocation.id.startsWith('tap-') ? (
+                    <>
+                      <TouchableOpacity
+                        style={[styles.actionPrimaryButton, { backgroundColor: theme.colors.accent }]}
+                        onPress={() => setIsAddPlaceModalVisible(true)}
+                      >
+                        <Ionicons name="add-circle-outline" size={16} color={theme.colors.background} />
+                        <Text style={[styles.actionPrimaryText, { color: theme.colors.background }]}>Add Spot</Text>
+                      </TouchableOpacity>
+
+                      <TouchableOpacity
+                        style={styles.actionSecondaryButton}
+                        onPress={() => handleNavigationPress(selectedLocation)}
+                      >
+                        <Ionicons name="navigate-outline" size={16} color={theme.colors.text} />
+                        <Text style={styles.actionSecondaryText}>Walk</Text>
+                      </TouchableOpacity>
+                    </>
+                  ) : (
+                    <>
+                      {OrderAheadService.isOrderAheadEligible(selectedLocation) ? (
+                        <TouchableOpacity
+                          style={[styles.actionPrimaryButton, { backgroundColor: '#10B981' }]}
+                          onPress={() => void OrderAheadService.openOrderAhead(selectedLocation, theme)}
+                        >
+                          <Ionicons name="bag-handle" size={15} color="#FFFFFF" />
+                          <Text style={styles.actionPrimaryText} numberOfLines={1}>Order</Text>
+                        </TouchableOpacity>
+                      ) : null}
+
+                      <TouchableOpacity
+                        style={[styles.actionPrimaryButton, { backgroundColor: theme.colors.accent }]}
+                        onPress={() => handleNavigationPress(selectedLocation)}
+                      >
+                        <Ionicons name="navigate" size={15} color={theme.colors.background} />
+                        <Text style={[styles.actionPrimaryText, { color: theme.colors.background }]} numberOfLines={1}>Walk</Text>
+                      </TouchableOpacity>
+
+                      <TouchableOpacity
+                        style={[styles.actionSecondaryButton, styles.actionMapsInfoBtn]}
+                        onPress={() => openNativeMapsDirectly(selectedLocation.name, selectedLocation.coordinate)}
+                      >
+                        <Ionicons name="map-outline" size={15} color="#A5B4FC" />
+                        <Text style={[styles.actionSecondaryText, { color: '#C7D2FE' }]} numberOfLines={1}>Info</Text>
+                      </TouchableOpacity>
+
+                      <TouchableOpacity
+                        style={styles.actionIconOnlyBtn}
+                        onPress={() => setIsPlaceIntelModalVisible(true)}
+                      >
+                        <Ionicons name="create-outline" size={16} color={theme.colors.text} />
+                      </TouchableOpacity>
+
+                      <TouchableOpacity
+                        style={[
+                          styles.actionIconOnlyBtn,
+                          selectedLocation.isRouteSaved && styles.actionSecondaryButtonActive,
+                        ]}
+                        onPress={() => handleToggleRoute(selectedLocation)}
+                      >
+                        <Ionicons
+                          name={selectedLocation.isRouteSaved ? 'bookmark' : 'bookmark-outline'}
+                          size={16}
+                          color={selectedLocation.isRouteSaved ? theme.colors.accent : theme.colors.text}
+                        />
+                      </TouchableOpacity>
+                    </>
+                  )}
+                </View>
+              </View>
+            );
+          })() : null}
+
+          {/* Row 3: Search Dining & Report Intel Bar — ALWAYS VISIBLE even when a card is open! */}
+          {(displayMode !== 'AIRPORT' || isMapboxActive) && (
+            <View style={styles.bottomSearchBarWrap} pointerEvents="box-none">
+              {directorySearchQuery.trim().length > 0 && (
+                <View style={styles.floatingSearchResultsContainer}>
+                  <ScrollView style={{ maxHeight: 200 }} keyboardShouldPersistTaps="handled">
+                    {displayedLocations.slice(0, 10).map((loc) => (
+                      <TouchableOpacity
+                        key={loc.id}
+                        style={styles.searchResultItem}
+                        activeOpacity={0.7}
+                        onPress={() => {
+                          setSearchInputVal('');
+                          setDirectorySearchQuery('');
+                          void handleSelectLocation(loc, true);
+                        }}
+                      >
+                        <Ionicons name={getMarkerIcon(loc)} size={16} color={theme.colors.accent} />
+                        <View style={styles.searchResultTextContainer}>
+                          <Text style={styles.searchResultTitle}>{loc.name}</Text>
+                          <Text style={styles.searchResultSubtitle}>
+                            {loc.level ? `Level ${loc.level}` : 'Terminal Spot'} {loc.zone ? `· ${loc.zone}` : ''}
+                          </Text>
+                        </View>
+                      </TouchableOpacity>
+                    ))}
+                    {displayedLocations.length === 0 && (
+                      <Text style={styles.noResultsText}>No spots found matching query</Text>
+                    )}
+                  </ScrollView>
+                </View>
+              )}
+
+              <View style={styles.floatingSearchInputBox}>
+                {Platform.OS === 'ios' ? (
+                  <BlurView intensity={65} tint={isDark ? 'dark' : 'light'} style={StyleSheet.absoluteFill} />
+                ) : null}
+                <Ionicons name="search" size={17} color={theme.colors.accent} />
+                <TextInput
+                  value={searchInputVal}
+                  onChangeText={setSearchInputVal}
+                  placeholder="Search dining, gates, shops..."
+                  placeholderTextColor={theme.colors.textMuted}
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  style={styles.floatingSearchInput}
+                />
+                {isSearchingGoogle ? (
+                  <ActivityIndicator size="small" color={theme.colors.accent} style={{ marginRight: 8 }} />
+                ) : searchInputVal ? (
+                  <TouchableOpacity
+                    style={styles.floatingSearchClear}
+                    onPress={() => {
+                      setSearchInputVal('');
+                      setDirectorySearchQuery('');
+                    }}
+                  >
+                    <Ionicons name="close" size={14} color={theme.colors.textMuted} />
+                  </TouchableOpacity>
+                ) : null}
+              </View>
+              <TouchableOpacity
+                style={styles.floatingBlueprintButton}
+                onPress={() => {
+                  if (!profile.verifiedCrew) {
+                    RNAlert.alert(
+                      'Verification Required',
+                      'Sharing new crew intel is locked until your crew verification is complete.'
+                    );
+                    return;
+                  }
+                  setIsPostAlertModalVisible(true);
+                }}
+              >
+                <Ionicons name="radio-outline" size={18} color={theme.colors.background} />
+                <Text style={styles.floatingBlueprintButtonText}>Report Intel</Text>
+              </TouchableOpacity>
+            </View>
           )}
         </View>
       )}
-      {selectedPublicCrew && !selectedLocation ? (() => {
-        const minsAgo = Math.max(
-          1,
-          Math.round((Date.now() - new Date(selectedPublicCrew.updatedAt).getTime()) / 60000)
-        );
-        const activeLabel = minsAgo < 2 ? 'Active just now' : `Active ${minsAgo}m ago`;
-        const crewDist = userLocation
-          ? (() => {
-              const miles = getDistanceMiles(userLocation, {
-                latitude: selectedPublicCrew.latitude,
-                longitude: selectedPublicCrew.longitude,
-              });
-              if (miles > 15) return null;
-              const meters = Math.round(miles * 1609.34);
-              return meters < 1000 ? `${meters}m away` : `${miles.toFixed(1)} mi away`;
-            })()
-          : null;
-        const initials = (selectedPublicCrew.fullName || 'YC')
-          .trim()
-          .split(/\s+/)
-          .filter(Boolean)
-          .slice(0, 2)
-          .map((w) => w[0]?.toUpperCase() || '')
-          .join('') || 'YC';
-
-        return (
-          <View style={[styles.selectedLocationCard, { bottom: tabBarHeight + 14 }]}>
-            {Platform.OS === 'ios' ? (
-              <BlurView intensity={78} tint={isDark ? 'dark' : 'light'} style={StyleSheet.absoluteFill} />
-            ) : null}
-            <View style={[styles.selectedCardAccentBar, { backgroundColor: '#10B981' }]} />
-
-            <View style={styles.selectedCardHeader}>
-              <View style={styles.crewMingleAvatarWrap}>
-                {selectedPublicCrew.avatarUri ? (
-                  <Image source={{ uri: selectedPublicCrew.avatarUri }} style={styles.crewMingleAvatar} />
-                ) : (
-                  <View style={styles.crewMingleAvatarFallback}>
-                    <Text style={styles.crewMingleAvatarText}>{initials}</Text>
-                  </View>
-                )}
-                <View style={styles.crewMingleOnlineDot} />
-              </View>
-
-              <View style={styles.selectedCardTitleWrap}>
-                <View style={styles.selectedCardCategoryRow}>
-                  <Text style={[styles.selectedCardCategory, { color: '#10B981' }]}>
-                    {selectedPublicCrew.roleLabel}
-                  </Text>
-                  <Text style={styles.selectedCardLabelBadge}>{selectedPublicCrew.baseAirport} Base</Text>
-                  {crewDist ? <Text style={styles.selectedCardLabelBadge}>{crewDist}</Text> : null}
-                </View>
-                <Text style={styles.selectedCardTitle} numberOfLines={1}>
-                  {selectedPublicCrew.fullName}
-                </Text>
-                <Text style={styles.crewMingleSub} numberOfLines={1}>
-                  {selectedPublicCrew.airline} · {activeLabel}
-                </Text>
-              </View>
-
-              <TouchableOpacity
-                style={styles.selectedCardCloseButton}
-                onPress={() => setSelectedPublicCrew(null)}
-                hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
-              >
-                <Ionicons name="close" size={18} color={theme.colors.textMuted} />
-              </TouchableOpacity>
-            </View>
-
-            <View style={styles.selectedCardActions}>
-              <TouchableOpacity
-                style={[styles.actionPrimaryButton, { backgroundColor: '#10B981' }]}
-                onPress={() => {
-                  setSelectedPublicCrew(null);
-                  router.push('/chat');
-                }}
-              >
-                <Ionicons name="chatbubbles" size={15} color="#FFFFFF" />
-                <Text style={styles.actionPrimaryText}>Say Hi in Crew Chat</Text>
-              </TouchableOpacity>
-              <TouchableOpacity
-                style={styles.actionSecondaryButton}
-                onPress={() => {
-                  focusMap(
-                    {
-                      latitude: selectedPublicCrew.latitude,
-                      longitude: selectedPublicCrew.longitude,
-                    },
-                    DETAIL_DELTA
-                  );
-                }}
-              >
-                <Ionicons name="locate-outline" size={15} color={theme.colors.text} />
-                <Text style={styles.actionSecondaryText}>Focus</Text>
-              </TouchableOpacity>
-            </View>
-          </View>
-        );
-      })() : null}
-
-      {selectedLocation ? (() => {
-        const isUtil = isUtilityNavigationSpot(selectedLocation);
-        const spotMeta: { label: string; icon: keyof typeof Ionicons.glyphMap; color: string } = isUtil
-          ? { label: 'Terminal Access', icon: 'swap-vertical', color: '#94A3B8' }
-          : selectedLocation.airportCoreKind === 'BAGGAGE'
-            ? { label: 'Baggage Claim', icon: 'briefcase', color: '#FB923C' }
-            : selectedLocation.airportCoreKind === 'SHUTTLE'
-              ? { label: 'Transit & Rail', icon: 'train', color: '#38BDF8' }
-              : selectedLocation.airportCoreKind === 'GROUND'
-                ? { label: 'Ground Transport', icon: 'car-sport', color: '#C084FC' }
-                : selectedLocation.airportCoreKind === 'SECURITY'
-                  ? { label: 'TSA / Security', icon: 'shield-checkmark', color: '#FF6B6B' }
-                  : selectedLocation.type === LocationType.RESTAURANT
-                    ? { label: 'Dining', icon: 'restaurant', color: '#10B981' }
-                    : selectedLocation.type === LocationType.COFFEE
-                      ? { label: 'Coffee & Bakery', icon: 'cafe', color: '#F59E0B' }
-                      : selectedLocation.type === LocationType.SHOPPING
-                        ? { label: 'Shops & Retail', icon: 'bag-handle', color: '#C084FC' }
-                        : selectedLocation.type === LocationType.LOUNGE
-                          ? { label: 'Crew Lounge', icon: 'bed', color: '#FFD166' }
-                          : { label: getLocationTypeLabel(selectedLocation.type), icon: 'location', color: theme.colors.accent };
-
-        const rawLevel = (selectedLocation.level || '').trim();
-        const levelBadge = rawLevel
-          ? /^(level|gates?|platform|tunnel|concourse|post-security)/i.test(rawLevel)
-            ? rawLevel
-            : `Level ${rawLevel}`
-          : '';
-
-        const walkInfo = (() => {
-          if (!userLocation) return null;
-          const miles = getDistanceMiles(userLocation, selectedLocation.coordinate);
-          if (miles > 4) return null;
-          const meters = Math.round(miles * 1609.34);
-          const mins = Math.max(1, Math.round(meters / 75));
-          return meters < 1000 ? `${mins} min walk · ${meters}m` : `${mins} min walk · ${miles.toFixed(1)} mi`;
-        })();
-
-        const todayHours = selectedLocation.currentOpeningHoursText?.[0] || null;
-        const infoText =
-          selectedLocation.crewTip ||
-          selectedLocation.categorySummary ||
-          selectedLocation.crewIntelSummary ||
-          '';
-
-        return (
-          <View style={[styles.selectedLocationCard, { bottom: tabBarHeight + 14 }]}>
-            {Platform.OS === 'ios' ? (
-              <BlurView intensity={78} tint={isDark ? 'dark' : 'light'} style={StyleSheet.absoluteFill} />
-            ) : null}
-            <View style={[styles.selectedCardAccentBar, { backgroundColor: spotMeta.color }]} />
-
-            {/* Header Row with Category Icon, Floor/Zone Pills & Close Button */}
-            <View style={styles.selectedCardHeader}>
-              <View style={[styles.selectedCardIconBadge, { backgroundColor: `${spotMeta.color}22`, borderColor: `${spotMeta.color}55` }]}>
-                <Ionicons name={spotMeta.icon} size={17} color={spotMeta.color} />
-              </View>
-
-              <View style={styles.selectedCardTitleWrap}>
-                <View style={styles.selectedCardCategoryRow}>
-                  <Text style={[styles.selectedCardCategory, { color: spotMeta.color }]}>
-                    {spotMeta.label}
-                  </Text>
-                  {levelBadge ? (
-                    <Text style={styles.selectedCardLabelBadge}>{levelBadge}</Text>
-                  ) : null}
-                  {selectedLocation.zone && selectedLocation.zone !== 'ALL' ? (
-                    <Text style={styles.selectedCardLabelBadge}>{selectedLocation.zone}</Text>
-                  ) : null}
-                </View>
-                <Text style={styles.selectedCardTitle} numberOfLines={1}>
-                  {selectedLocation.name}
-                </Text>
-              </View>
-
-              <TouchableOpacity
-                style={styles.selectedCardCloseButton}
-                onPress={() => setSelectedLocation(null)}
-                hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
-              >
-                <Ionicons name="close" size={18} color={theme.colors.textMuted} />
-              </TouchableOpacity>
-            </View>
-
-            {/* Rich Metadata Strip: Rating, Walk Time, Price, Phone, Hours & Address */}
-            <View style={styles.selectedCardBody}>
-              <View style={styles.selectedMetaChipsRow}>
-                {selectedLocation.rating && selectedLocation.rating > 0 ? (
-                  <View style={styles.selectedMetaChip}>
-                    <Ionicons name="star" size={12} color="#FFD166" />
-                    <Text style={styles.selectedMetaChipText}>
-                      {selectedLocation.rating.toFixed(1)}
-                      {selectedLocation.reviewCount ? ` (${selectedLocation.reviewCount})` : ''}
-                    </Text>
-                  </View>
-                ) : null}
-
-                {walkInfo ? (
-                  <View style={[styles.selectedMetaChip, styles.selectedMetaChipAccent]}>
-                    <Ionicons name="walk-outline" size={12} color={theme.colors.accent} />
-                    <Text style={[styles.selectedMetaChipText, { color: theme.colors.accent }]}>{walkInfo}</Text>
-                  </View>
-                ) : null}
-
-                {selectedLocation.priceLevel ? (
-                  <View style={styles.selectedMetaChip}>
-                    <Text style={styles.selectedMetaChipText}>{selectedLocation.priceLevel}</Text>
-                  </View>
-                ) : null}
-
-                {selectedLocation.phoneNumber ? (
-                  <TouchableOpacity
-                    style={styles.selectedMetaChip}
-                    onPress={() => void Linking.openURL(`tel:${selectedLocation.phoneNumber}`)}
-                  >
-                    <Ionicons name="call-outline" size={12} color="#10B981" />
-                    <Text style={[styles.selectedMetaChipText, { color: '#10B981' }]}>Call</Text>
-                  </TouchableOpacity>
-                ) : null}
-              </View>
-
-              {selectedLocation.address ? (
-                <Text style={styles.selectedCardAddress} numberOfLines={1}>
-                  {selectedLocation.address}
-                  {todayHours ? ` · ${todayHours}` : ''}
-                </Text>
-              ) : null}
-
-              {infoText ? (
-                <View style={styles.crewNoteBubble}>
-                  <Ionicons name="information-circle-outline" size={15} color={spotMeta.color} style={{ marginTop: 1 }} />
-                  <Text style={styles.crewNoteText} numberOfLines={3}>
-                    {infoText}
-                  </Text>
-                </View>
-              ) : null}
-            </View>
-
-            {/* Action Row */}
-            <View style={styles.selectedCardActions}>
-              {selectedLocation.id.startsWith('tap-') ? (
-                <>
-                  <TouchableOpacity
-                    style={[styles.actionPrimaryButton, { backgroundColor: theme.colors.accent }]}
-                    onPress={() => setIsAddPlaceModalVisible(true)}
-                  >
-                    <Ionicons name="add-circle-outline" size={16} color={theme.colors.background} />
-                    <Text style={[styles.actionPrimaryText, { color: theme.colors.background }]}>Add Spot</Text>
-                  </TouchableOpacity>
-
-                  <TouchableOpacity
-                    style={styles.actionSecondaryButton}
-                    onPress={() => handleNavigationPress(selectedLocation)}
-                  >
-                    <Ionicons name="navigate-outline" size={16} color={theme.colors.text} />
-                    <Text style={styles.actionSecondaryText}>Walk</Text>
-                  </TouchableOpacity>
-                </>
-              ) : (
-                <>
-                  {OrderAheadService.isOrderAheadEligible(selectedLocation) ? (
-                    <TouchableOpacity
-                      style={[styles.actionPrimaryButton, { backgroundColor: '#10B981' }]}
-                      onPress={() => void OrderAheadService.openOrderAhead(selectedLocation, theme)}
-                    >
-                      <Ionicons name="bag-handle" size={15} color="#FFFFFF" />
-                      <Text style={styles.actionPrimaryText} numberOfLines={1}>Order</Text>
-                    </TouchableOpacity>
-                  ) : null}
-
-                  <TouchableOpacity
-                    style={[styles.actionPrimaryButton, { backgroundColor: theme.colors.accent }]}
-                    onPress={() => handleNavigationPress(selectedLocation)}
-                  >
-                    <Ionicons name="navigate" size={15} color={theme.colors.background} />
-                    <Text style={[styles.actionPrimaryText, { color: theme.colors.background }]} numberOfLines={1}>Walk</Text>
-                  </TouchableOpacity>
-
-                  <TouchableOpacity
-                    style={[styles.actionSecondaryButton, styles.actionMapsInfoBtn]}
-                    onPress={() => openNativeMapsDirectly(selectedLocation.name, selectedLocation.coordinate)}
-                  >
-                    <Ionicons name="map-outline" size={15} color="#A5B4FC" />
-                    <Text style={[styles.actionSecondaryText, { color: '#C7D2FE' }]} numberOfLines={1}>Info</Text>
-                  </TouchableOpacity>
-
-                  <TouchableOpacity
-                    style={styles.actionIconOnlyBtn}
-                    onPress={() => setIsPlaceIntelModalVisible(true)}
-                  >
-                    <Ionicons name="create-outline" size={16} color={theme.colors.text} />
-                  </TouchableOpacity>
-
-                  <TouchableOpacity
-                    style={[
-                      styles.actionIconOnlyBtn,
-                      selectedLocation.isRouteSaved && styles.actionSecondaryButtonActive,
-                    ]}
-                    onPress={() => handleToggleRoute(selectedLocation)}
-                  >
-                    <Ionicons
-                      name={selectedLocation.isRouteSaved ? 'bookmark' : 'bookmark-outline'}
-                      size={16}
-                      color={selectedLocation.isRouteSaved ? theme.colors.accent : theme.colors.text}
-                    />
-                  </TouchableOpacity>
-                </>
-              )}
-            </View>
-          </View>
-        );
-      })() : null}
 
       {isPoiLoading ? (
         <View style={[styles.poiLoadingBadge, { top: hubTop + 56 }]}>
@@ -4702,76 +4793,78 @@ export default function MapScreen() {
                 <Ionicons name="chevron-down" size={14} color={theme.colors.textMuted} />
               </TouchableOpacity>
 
-              {/* 1-Tap Transit Spotlight Pill */}
-              {activeHubLayout.transitRoutes.length > 0 ? (
+              {/* Compact Side-by-Side Row: Transit + Private/Public Map Presence */}
+              <View style={styles.rightQuickPillRow} pointerEvents="box-none">
+                {activeHubLayout.transitRoutes.length > 0 ? (
+                  <TouchableOpacity
+                    style={[
+                      styles.transitQuickPill,
+                      selectedDirectoryCategory === 'TRANSPORT' && styles.transitQuickPillActive,
+                    ]}
+                    activeOpacity={0.82}
+                    onPress={() => {
+                      const nextCat = selectedDirectoryCategory === 'TRANSPORT' ? 'ALL' : 'TRANSPORT';
+                      setSelectedDirectoryCategory(nextCat);
+                      if (nextCat === 'TRANSPORT') {
+                        setSelectedTerminalZone('ALL');
+                        setSelectedFloorLevel('ALL');
+                        focusMap(activeAirportCenter, { latitudeDelta: 0.022, longitudeDelta: 0.022 });
+                      }
+                    }}
+                  >
+                    {Platform.OS === 'ios' && selectedDirectoryCategory !== 'TRANSPORT' ? (
+                      <BlurView intensity={60} tint={isDark ? 'dark' : 'light'} style={StyleSheet.absoluteFill} />
+                    ) : null}
+                    <Ionicons
+                      name="train-outline"
+                      size={13}
+                      color={selectedDirectoryCategory === 'TRANSPORT' ? theme.colors.background : '#38BDF8'}
+                    />
+                    <Text
+                      style={[
+                        styles.transitQuickPillText,
+                        selectedDirectoryCategory === 'TRANSPORT' && styles.transitQuickPillTextActive,
+                      ]}
+                    >
+                      Transit
+                    </Text>
+                  </TouchableOpacity>
+                ) : null}
+
+                {/* 1-Tap Map Privacy Pill (Private by default — opt in to show mini avatar to nearby crew) */}
                 <TouchableOpacity
                   style={[
-                    styles.transitQuickPill,
-                    selectedDirectoryCategory === 'TRANSPORT' && styles.transitQuickPillActive,
+                    styles.crewPrivacyPill,
+                    isPublicOnMap && styles.crewPrivacyPillPublic,
                   ]}
                   activeOpacity={0.82}
-                  onPress={() => {
-                    const nextCat = selectedDirectoryCategory === 'TRANSPORT' ? 'ALL' : 'TRANSPORT';
-                    setSelectedDirectoryCategory(nextCat);
-                    if (nextCat === 'TRANSPORT') {
-                      setSelectedTerminalZone('ALL');
-                      setSelectedFloorLevel('ALL');
-                      focusMap(activeAirportCenter, { latitudeDelta: 0.022, longitudeDelta: 0.022 });
-                    }
-                  }}
+                  disabled={isTogglingPublicPresence}
+                  onPress={handleToggleMapPublicSharing}
                 >
-                  {Platform.OS === 'ios' && selectedDirectoryCategory !== 'TRANSPORT' ? (
+                  {Platform.OS === 'ios' && !isPublicOnMap ? (
                     <BlurView intensity={60} tint={isDark ? 'dark' : 'light'} style={StyleSheet.absoluteFill} />
                   ) : null}
                   <Ionicons
-                    name="train-outline"
+                    name={isPublicOnMap ? 'radio' : 'lock-closed-outline'}
                     size={13}
-                    color={selectedDirectoryCategory === 'TRANSPORT' ? theme.colors.background : '#38BDF8'}
+                    color={isPublicOnMap ? '#050505' : theme.colors.textMuted}
                   />
                   <Text
                     style={[
-                      styles.transitQuickPillText,
-                      selectedDirectoryCategory === 'TRANSPORT' && styles.transitQuickPillTextActive,
+                      styles.crewPrivacyPillText,
+                      isPublicOnMap && styles.crewPrivacyPillTextPublic,
                     ]}
                   >
-                    Transit
+                    {isPublicOnMap
+                      ? publicCrewMembers.length > 0
+                        ? `Public · ${publicCrewMembers.length}`
+                        : 'Public'
+                      : publicCrewMembers.length > 0
+                        ? `Private · ${publicCrewMembers.length}`
+                        : 'Private'}
                   </Text>
                 </TouchableOpacity>
-              ) : null}
-
-              {/* 1-Tap Map Privacy Pill (Private by default — opt in to show mini avatar to nearby crew) */}
-              <TouchableOpacity
-                style={[
-                  styles.crewPrivacyPill,
-                  isPublicOnMap && styles.crewPrivacyPillPublic,
-                ]}
-                activeOpacity={0.82}
-                disabled={isTogglingPublicPresence}
-                onPress={handleToggleMapPublicSharing}
-              >
-                {Platform.OS === 'ios' && !isPublicOnMap ? (
-                  <BlurView intensity={60} tint={isDark ? 'dark' : 'light'} style={StyleSheet.absoluteFill} />
-                ) : null}
-                <Ionicons
-                  name={isPublicOnMap ? 'radio' : 'lock-closed-outline'}
-                  size={13}
-                  color={isPublicOnMap ? '#050505' : theme.colors.textMuted}
-                />
-                <Text
-                  style={[
-                    styles.crewPrivacyPillText,
-                    isPublicOnMap && styles.crewPrivacyPillTextPublic,
-                  ]}
-                >
-                  {isPublicOnMap
-                    ? publicCrewMembers.length > 0
-                      ? `Public · ${publicCrewMembers.length} Crew`
-                      : 'Public'
-                    : publicCrewMembers.length > 0
-                      ? `Private · ${publicCrewMembers.length}`
-                      : 'Private'}
-                </Text>
-              </TouchableOpacity>
+              </View>
 
               {/* 1-Tap Liquid Glass Floor Switcher for multi-level terminals */}
               {selectedTerminalZone !== 'ALL' && getSelectorLevelsForZone().length > 1 ? (
@@ -5063,83 +5156,6 @@ export default function MapScreen() {
             })}
           </View>
         )
-      )}
-
-      {!isNavigating && !selectedLocation && !selectedPublicCrew && !isUtilityPanelVisible && (displayMode !== 'AIRPORT' || isMapboxActive) && (
-        <View style={[styles.floatingBottomControls, { bottom: keyboardHeight > 0 ? keyboardHeight + 8 : tabBarHeight + 16 }]} pointerEvents="box-none">
-          {directorySearchQuery.trim().length > 0 && (
-            <View style={styles.floatingSearchResultsContainer}>
-              <ScrollView style={{ maxHeight: 200 }} keyboardShouldPersistTaps="handled">
-                {displayedLocations.slice(0, 10).map((loc) => (
-                  <TouchableOpacity
-                    key={loc.id}
-                    style={styles.searchResultItem}
-                    activeOpacity={0.7}
-                    onPress={() => {
-                      void handleSelectLocation(loc);
-                    }}
-                  >
-                    <Ionicons name={getMarkerIcon(loc)} size={16} color={theme.colors.accent} />
-                    <View style={styles.searchResultTextContainer}>
-                      <Text style={styles.searchResultTitle}>{loc.name}</Text>
-                      <Text style={styles.searchResultSubtitle}>
-                        {loc.level ? `Level ${loc.level}` : 'Terminal Spot'} {loc.zone ? `· ${loc.zone}` : ''}
-                      </Text>
-                    </View>
-                  </TouchableOpacity>
-                ))}
-                {displayedLocations.length === 0 && (
-                  <Text style={styles.noResultsText}>No spots found matching query</Text>
-                )}
-              </ScrollView>
-            </View>
-          )}
-
-          <View style={styles.floatingSearchInputBox}>
-            {Platform.OS === 'ios' ? (
-              <BlurView intensity={65} tint={isDark ? 'dark' : 'light'} style={StyleSheet.absoluteFill} />
-            ) : null}
-            <Ionicons name="search" size={17} color={theme.colors.accent} />
-            <TextInput
-              value={searchInputVal}
-              onChangeText={setSearchInputVal}
-              placeholder="Search dining, gates, shops..."
-              placeholderTextColor={theme.colors.textMuted}
-              autoCapitalize="none"
-              autoCorrect={false}
-              style={styles.floatingSearchInput}
-            />
-            {isSearchingGoogle ? (
-              <ActivityIndicator size="small" color={theme.colors.accent} style={{ marginRight: 8 }} />
-            ) : searchInputVal ? (
-              <TouchableOpacity
-                style={styles.floatingSearchClear}
-                onPress={() => {
-                  setSearchInputVal('');
-                  setDirectorySearchQuery('');
-                }}
-              >
-                <Ionicons name="close" size={14} color={theme.colors.textMuted} />
-              </TouchableOpacity>
-            ) : null}
-          </View>
-          <TouchableOpacity
-            style={styles.floatingBlueprintButton}
-            onPress={() => {
-              if (!profile.verifiedCrew) {
-                RNAlert.alert(
-                  'Verification Required',
-                  'Sharing new crew intel is locked until your crew verification is complete.'
-                );
-                return;
-              }
-              setIsPostAlertModalVisible(true);
-            }}
-          >
-            <Ionicons name="radio-outline" size={18} color={theme.colors.background} />
-            <Text style={styles.floatingBlueprintButtonText}>Report Intel</Text>
-          </TouchableOpacity>
-        </View>
       )}
 
       {displayMode === 'AIRPORT' && !selectedLocation && !isUtilityPanelVisible && !isMapboxActive && !isNavigating && (
@@ -7509,6 +7525,7 @@ const createStyles = (theme: AppTheme, isDark: boolean) =>
       bottom: 56,
       left: 0,
       right: 0,
+      zIndex: 50,
       backgroundColor: isDark ? 'rgba(20, 20, 20, 0.96)' : 'rgba(255, 255, 255, 0.98)',
       borderRadius: theme.roundness.md,
       borderWidth: 1,
@@ -7771,5 +7788,50 @@ const createStyles = (theme: AppTheme, isDark: boolean) =>
       fontSize: 12.5,
       fontWeight: '600',
       marginTop: 2,
+    },
+    rightQuickPillRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'flex-end',
+      gap: 6,
+    },
+    bottomMapDock: {
+      position: 'absolute',
+      left: 14,
+      right: 14,
+      zIndex: 120,
+      gap: 8,
+    },
+    bottomActionPillStrip: {
+      alignItems: 'flex-end',
+      gap: 8,
+    },
+    bottomActionPillStripHorizontal: {
+      flexDirection: 'row',
+      justifyContent: 'flex-end',
+      alignItems: 'center',
+      gap: 8,
+    },
+    selectedLocationCardDock: {
+      overflow: 'hidden',
+      borderRadius: 22,
+      borderWidth: 1,
+      borderColor: isDark ? 'rgba(255, 255, 255, 0.2)' : 'rgba(255, 255, 255, 0.92)',
+      backgroundColor: isDark ? 'rgba(16, 18, 30, 0.84)' : 'rgba(255, 255, 255, 0.94)',
+      paddingHorizontal: 14,
+      paddingTop: 12,
+      paddingBottom: 11,
+      gap: 8,
+      shadowColor: '#000',
+      shadowOffset: { width: 0, height: 10 },
+      shadowOpacity: 0.34,
+      shadowRadius: 18,
+      elevation: 10,
+    },
+    bottomSearchBarWrap: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 10,
+      position: 'relative',
     },
   });
