@@ -45,8 +45,8 @@ function OpsBootstrap() {
 
 function RootNavigator() {
   const { theme, isDark, isReady, completeOnboarding } = useTheme();
-  const { isReady: isProfileReady } = useProfile();
-  const { isReady: isAuthReady, session } = useAuth();
+  const { profile, isReady: isProfileReady } = useProfile();
+  const { isReady: isAuthReady, session, isPasswordRecoveryFlow } = useAuth();
   const segments = useSegments();
   const router = useRouter();
 
@@ -64,11 +64,14 @@ function RootNavigator() {
       try {
         const { data } = await supabase
           .from('profiles')
-          .select('base_airport')
+          .select('base_airport, full_name')
           .eq('id', session.user.id)
           .maybeSingle();
 
-        if (!data || !data.base_airport) {
+        const hasName = Boolean((data?.full_name || '').trim());
+        const hasBase = Boolean((data?.base_airport || '').trim());
+
+        if (!data || !hasBase || !hasName) {
           setMustOnboard(true);
         } else {
           setMustOnboard(false);
@@ -85,6 +88,13 @@ function RootNavigator() {
     void checkOnboarding();
   }, [session]);
 
+  // Clear mustOnboard the instant the user finishes saving their name + base during onboarding
+  useEffect(() => {
+    if (mustOnboard && (profile.fullName || '').trim().length > 0 && (profile.baseAirport || '').trim().length >= 3) {
+      setMustOnboard(false);
+    }
+  }, [mustOnboard, profile.fullName, profile.baseAirport]);
+
   useEffect(() => {
     if (!isReady || !isProfileReady || !isAuthReady) {
       return;
@@ -93,8 +103,18 @@ function RootNavigator() {
     const inAuthGroup = segments[0] === 'auth' || segments[0] === 'reset-password';
     const inOnboarding = segments[0] === 'onboarding';
 
+    if (isPasswordRecoveryFlow) {
+      if (segments[0] !== 'reset-password') {
+        const timer = setTimeout(() => {
+          router.replace('/reset-password');
+        }, 0);
+        return () => clearTimeout(timer);
+      }
+      return;
+    }
+
     if (!session) {
-      if (!inAuthGroup) {
+      if (!inAuthGroup && !inOnboarding) {
         const timer = setTimeout(() => {
           router.replace('/auth');
         }, 0);
@@ -121,7 +141,7 @@ function RootNavigator() {
         }
       }
     }
-  }, [session, segments, isReady, isProfileReady, isAuthReady, onboardingChecked, mustOnboard]);
+  }, [session, segments, isReady, isProfileReady, isAuthReady, onboardingChecked, mustOnboard, isPasswordRecoveryFlow]);
 
 
   if (!isReady || !isProfileReady || !isAuthReady || (session && !onboardingChecked)) {

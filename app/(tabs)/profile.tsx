@@ -1,5 +1,17 @@
 import React, { useCallback, useMemo, useState } from 'react';
-import { Alert, Image, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import {
+  ActivityIndicator,
+  Alert,
+  Image,
+  ScrollView,
+  StyleSheet,
+  Switch,
+  Text,
+  TextInput,
+  TouchableOpacity,
+  View,
+} from 'react-native';
+import * as ImagePicker from 'expo-image-picker';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect, useRouter } from 'expo-router';
@@ -10,6 +22,8 @@ import { useAuth } from '../../src/context/AuthContext';
 import { useProfile } from '../../src/context/ProfileContext';
 import { AppSyncService } from '../../src/services/AppSyncService';
 import { CrewVerificationService } from '../../src/services/CrewVerificationService';
+import { ProfileMediaService } from '../../src/services/ProfileMediaService';
+import { CrewPresenceService } from '../../src/services/CrewPresenceService';
 import { SOSManager } from '../../src/services/SOSManager';
 import { SubscriptionService } from '../../src/services/SubscriptionService';
 import { EmergencyContact } from '../../src/types/safety';
@@ -52,6 +66,117 @@ export default function ProfileScreen() {
   const displayEmail = getProfileDisplayEmail(profile, user?.email);
   const [isBeaconModalVisible, setIsBeaconModalVisible] = useState(false);
   const [isProMember, setIsProMember] = useState(false);
+  const [isUploadingAvatar, setIsUploadingAvatar] = useState(false);
+  const [isEditingName, setIsEditingName] = useState(false);
+  const [nameDraft, setNameDraft] = useState(profile.fullName || '');
+  const [isSavingName, setIsSavingName] = useState(false);
+  const [isUpdatingMapPrivacy, setIsUpdatingMapPrivacy] = useState(false);
+
+  const handleQuickChangeAvatar = async () => {
+    if (!user?.id) {
+      Alert.alert('Sign In Required', 'Sign in first to upload a profile picture.');
+      return;
+    }
+
+    const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
+    if (!permission.granted) {
+      Alert.alert('Photo Permission', 'Allow photo access to update your crew profile picture.');
+      return;
+    }
+
+    const result = await ImagePicker.launchImageLibraryAsync({
+      mediaTypes: ['images'],
+      allowsEditing: true,
+      aspect: [1, 1],
+      quality: 0.85,
+    });
+
+    if (result.canceled || !result.assets[0]?.uri) {
+      return;
+    }
+
+    setIsUploadingAvatar(true);
+    try {
+      const publicAvatarUrl = await ProfileMediaService.uploadAvatar(user.id, result.assets[0].uri);
+      const nextProfile = {
+        ...profile,
+        avatarUri: publicAvatarUrl,
+      };
+      await saveProfileToRemote(nextProfile);
+      updateProfile(nextProfile);
+      AppSyncService.emit('profile');
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Unable to upload profile picture right now.';
+      Alert.alert('Photo Upload Failed', message);
+    } finally {
+      setIsUploadingAvatar(false);
+    }
+  };
+
+  const handleSaveInlineName = async () => {
+    const trimmed = nameDraft.trim();
+    if (!trimmed) {
+      Alert.alert('Name Required', 'Enter your display name before saving.');
+      return;
+    }
+
+    setIsSavingName(true);
+    try {
+      const nextProfile = {
+        ...profile,
+        fullName: trimmed,
+      };
+      await saveProfileToRemote(nextProfile);
+      updateProfile(nextProfile);
+      AppSyncService.emit('profile');
+      setIsEditingName(false);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Unable to save your name right now.';
+      Alert.alert('Save Failed', message);
+    } finally {
+      setIsSavingName(false);
+    }
+  };
+
+  const handleToggleMapVisibility = async (nextVisible: boolean) => {
+    const commitToggle = async () => {
+      setIsUpdatingMapPrivacy(true);
+      try {
+        const nextProfile = {
+          ...profile,
+          preferences: {
+            ...profile.preferences,
+            visibleOnCrewMap: nextVisible,
+          },
+        };
+        await saveProfileToRemote(nextProfile);
+        updateProfile(nextProfile);
+        if (!nextVisible && user?.id) {
+          await CrewPresenceService.clearPresence(user.id);
+        }
+        AppSyncService.emit('profile');
+      } catch (error) {
+        const message = error instanceof Error ? error.message : 'Unable to update map privacy right now.';
+        Alert.alert('Privacy Update Failed', message);
+      } finally {
+        setIsUpdatingMapPrivacy(false);
+      }
+    };
+
+    if (nextVisible) {
+      Alert.alert(
+        'Go Public on Crew Map?',
+        'When enabled, other verified pilots and flight attendants on YoFly Crew can see your mini avatar and live airport area on the map so you can mingle. You can switch back to Private anytime.',
+        [
+          { text: 'Stay Private', style: 'cancel' },
+          { text: 'Enable Public Map', onPress: () => void commitToggle() },
+        ]
+      );
+      return;
+    }
+
+    await commitToggle();
+  };
 
   useFocusEffect(
     useCallback(() => {
@@ -196,7 +321,12 @@ export default function ProfileScreen() {
 
         <View style={styles.heroCard}>
           <View style={styles.heroIdentity}>
-            <View style={styles.avatarContainer}>
+            <TouchableOpacity
+              style={styles.avatarContainer}
+              activeOpacity={0.82}
+              disabled={isUploadingAvatar}
+              onPress={() => void handleQuickChangeAvatar()}
+            >
               {avatarSource ? (
                 <Image source={avatarSource} style={styles.avatarImage} />
               ) : (
@@ -204,19 +334,69 @@ export default function ProfileScreen() {
                   <Text style={styles.avatarFallbackText}>{getInitials(displayName)}</Text>
                 </View>
               )}
-              {profile.verifiedCrew && (
-                <View style={styles.avatarBadge}>
-                  <Ionicons name="shield-checkmark" size={11} color={theme.colors.background} />
+              {isUploadingAvatar ? (
+                <View style={styles.avatarUploadOverlay}>
+                  <ActivityIndicator size="small" color="#FFFFFF" />
+                </View>
+              ) : (
+                <View style={styles.avatarCameraBadge}>
+                  <Ionicons name="camera" size={12} color={theme.colors.background} />
                 </View>
               )}
-            </View>
+            </TouchableOpacity>
             <View style={styles.heroCopy}>
-              <View style={styles.nameRow}>
-                <Text style={styles.title} numberOfLines={1}>{displayName}</Text>
-                {profile.verifiedCrew && (
-                  <Ionicons name="shield-checkmark" size={18} color={theme.colors.success} style={styles.verifiedIcon} />
-                )}
-              </View>
+              {isEditingName ? (
+                <View style={styles.inlineNameEditor}>
+                  <TextInput
+                    value={nameDraft}
+                    onChangeText={setNameDraft}
+                    placeholder="Your crew name"
+                    placeholderTextColor={theme.colors.textMuted}
+                    autoCapitalize="words"
+                    autoFocus
+                    style={styles.inlineNameInput}
+                    returnKeyType="done"
+                    onSubmitEditing={() => void handleSaveInlineName()}
+                  />
+                  <View style={styles.inlineNameActions}>
+                    <TouchableOpacity
+                      style={styles.inlineNameCancelBtn}
+                      onPress={() => {
+                        setNameDraft(profile.fullName || '');
+                        setIsEditingName(false);
+                      }}
+                    >
+                      <Text style={styles.inlineNameCancelText}>Cancel</Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                      style={styles.inlineNameSaveBtn}
+                      disabled={isSavingName}
+                      onPress={() => void handleSaveInlineName()}
+                    >
+                      <Text style={styles.inlineNameSaveText}>
+                        {isSavingName ? 'Saving...' : 'Save Name'}
+                      </Text>
+                    </TouchableOpacity>
+                  </View>
+                </View>
+              ) : (
+                <View style={styles.nameRow}>
+                  <Text style={styles.title} numberOfLines={1}>{displayName}</Text>
+                  {profile.verifiedCrew && (
+                    <Ionicons name="shield-checkmark" size={18} color={theme.colors.success} style={styles.verifiedIcon} />
+                  )}
+                  <TouchableOpacity
+                    style={styles.inlineEditPencil}
+                    hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                    onPress={() => {
+                      setNameDraft(profile.fullName || '');
+                      setIsEditingName(true);
+                    }}
+                  >
+                    <Ionicons name="pencil" size={13} color={theme.colors.accent} />
+                  </TouchableOpacity>
+                </View>
+              )}
               <Text style={styles.subtitle}>
                 {buildSubtitle(profile.baseAirport, profile.roleLabel)}
               </Text>
@@ -336,6 +516,65 @@ export default function ProfileScreen() {
                 </Text>
               </TouchableOpacity>
             </View>
+          </View>
+        </View>
+
+        {/* Opt-In Live Crew Map Visibility Card (Always Private by Default) */}
+        <View style={styles.mapPrivacyCard}>
+          <View style={styles.mapPrivacyHeader}>
+            <View
+              style={[
+                styles.mapPrivacyIconWrap,
+                {
+                  backgroundColor: profile.preferences.visibleOnCrewMap
+                    ? 'rgba(16, 185, 129, 0.16)'
+                    : theme.colors.cardSoft,
+                  borderColor: profile.preferences.visibleOnCrewMap
+                    ? 'rgba(16, 185, 129, 0.5)'
+                    : theme.colors.border,
+                },
+              ]}
+            >
+              <Ionicons
+                name={profile.preferences.visibleOnCrewMap ? 'radio' : 'lock-closed'}
+                size={18}
+                color={profile.preferences.visibleOnCrewMap ? '#10B981' : theme.colors.accent}
+              />
+            </View>
+            <View style={styles.mapPrivacyCopy}>
+              <View style={styles.mapPrivacyTitleRow}>
+                <Text style={styles.mapPrivacyTitle}>Live Crew Map Presence</Text>
+                <View
+                  style={[
+                    styles.mapPrivacyBadge,
+                    profile.preferences.visibleOnCrewMap
+                      ? styles.mapPrivacyBadgePublic
+                      : styles.mapPrivacyBadgePrivate,
+                  ]}
+                >
+                  <Text
+                    style={[
+                      styles.mapPrivacyBadgeText,
+                      { color: profile.preferences.visibleOnCrewMap ? '#10B981' : theme.colors.textMuted },
+                    ]}
+                  >
+                    {profile.preferences.visibleOnCrewMap ? 'PUBLIC' : 'PRIVATE'}
+                  </Text>
+                </View>
+              </View>
+              <Text style={styles.mapPrivacySubtitle}>
+                {profile.preferences.visibleOnCrewMap
+                  ? 'Your mini avatar is visible to nearby verified crew on the map. Flip off anytime to go invisible.'
+                  : 'Private by default. Enable to show your mini avatar on the crew map so pilots & FAs nearby can mingle.'}
+              </Text>
+            </View>
+            <Switch
+              value={Boolean(profile.preferences.visibleOnCrewMap)}
+              disabled={isUpdatingMapPrivacy}
+              onValueChange={(value) => void handleToggleMapVisibility(value)}
+              trackColor={{ false: theme.colors.border, true: '#10B981' }}
+              thumbColor="#FFFFFF"
+            />
           </View>
         </View>
 
@@ -1006,5 +1245,137 @@ const createStyles = (theme: AppTheme) =>
       color: theme.colors.textMuted,
       fontSize: 13,
       lineHeight: 19,
+    },
+    avatarCameraBadge: {
+      position: 'absolute',
+      bottom: 0,
+      right: 0,
+      backgroundColor: theme.colors.accent,
+      width: 26,
+      height: 26,
+      borderRadius: 13,
+      alignItems: 'center',
+      justifyContent: 'center',
+      borderWidth: 2,
+      borderColor: theme.colors.surface,
+    },
+    avatarUploadOverlay: {
+      ...StyleSheet.absoluteFillObject,
+      borderRadius: 44,
+      backgroundColor: 'rgba(0, 0, 0, 0.55)',
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    inlineEditPencil: {
+      width: 26,
+      height: 26,
+      borderRadius: 13,
+      backgroundColor: theme.colors.accent + '18',
+      borderWidth: 1,
+      borderColor: theme.colors.accent + '44',
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    inlineNameEditor: {
+      gap: 8,
+      marginBottom: 4,
+    },
+    inlineNameInput: {
+      height: 42,
+      borderRadius: 12,
+      borderWidth: 1,
+      borderColor: theme.colors.accent,
+      backgroundColor: theme.colors.input,
+      color: theme.colors.text,
+      paddingHorizontal: 12,
+      fontSize: 16,
+      fontWeight: '800',
+    },
+    inlineNameActions: {
+      flexDirection: 'row',
+      gap: 8,
+    },
+    inlineNameCancelBtn: {
+      paddingHorizontal: 12,
+      paddingVertical: 7,
+      borderRadius: theme.roundness.full,
+      borderWidth: 1,
+      borderColor: theme.colors.border,
+      backgroundColor: theme.colors.cardSoft,
+    },
+    inlineNameCancelText: {
+      color: theme.colors.textMuted,
+      fontSize: 12,
+      fontWeight: '800',
+    },
+    inlineNameSaveBtn: {
+      paddingHorizontal: 14,
+      paddingVertical: 7,
+      borderRadius: theme.roundness.full,
+      backgroundColor: theme.colors.accent,
+    },
+    inlineNameSaveText: {
+      color: theme.colors.background,
+      fontSize: 12,
+      fontWeight: '900',
+    },
+    mapPrivacyCard: {
+      backgroundColor: theme.colors.surface,
+      borderRadius: 24,
+      borderWidth: 1,
+      borderColor: theme.colors.border,
+      padding: 16,
+    },
+    mapPrivacyHeader: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 12,
+    },
+    mapPrivacyIconWrap: {
+      width: 40,
+      height: 40,
+      borderRadius: 20,
+      borderWidth: 1,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    mapPrivacyCopy: {
+      flex: 1,
+      gap: 4,
+    },
+    mapPrivacyTitleRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 8,
+      flexWrap: 'wrap',
+    },
+    mapPrivacyTitle: {
+      color: theme.colors.text,
+      fontSize: 15,
+      fontWeight: '900',
+    },
+    mapPrivacyBadge: {
+      paddingHorizontal: 8,
+      paddingVertical: 2,
+      borderRadius: 999,
+      borderWidth: 1,
+    },
+    mapPrivacyBadgePublic: {
+      backgroundColor: 'rgba(16, 185, 129, 0.15)',
+      borderColor: 'rgba(16, 185, 129, 0.45)',
+    },
+    mapPrivacyBadgePrivate: {
+      backgroundColor: theme.colors.cardSoft,
+      borderColor: theme.colors.border,
+    },
+    mapPrivacyBadgeText: {
+      fontSize: 10,
+      fontWeight: '900',
+      letterSpacing: 0.6,
+    },
+    mapPrivacySubtitle: {
+      color: theme.colors.textMuted,
+      fontSize: 12,
+      lineHeight: 17,
     },
   });

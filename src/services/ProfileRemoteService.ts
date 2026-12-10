@@ -14,7 +14,7 @@ const defaultPreferences: ProfileState['preferences'] = {
   dailyDigest: true,
   layoverChat: true,
   dealsAndPerks: true,
-  visibleOnCrewMap: true,
+  visibleOnCrewMap: false,
   opsContextMode: 'BASE',
   activeOpsAirport: DEFAULT_AIRPORT_CODE,
   layoverAirport: '',
@@ -138,6 +138,12 @@ export const ProfileRemoteService = {
   ) {
     const baseAirport = isAirportCode(profile.baseAirport) ? normalizeCode(profile.baseAirport) : DEFAULT_AIRPORT_CODE;
     const preferences = normalizePreferencesForBase(profile.preferences, baseAirport);
+    const safeAvatarUrl =
+      profile.avatarUri &&
+      !profile.avatarUri.startsWith('file://') &&
+      !profile.avatarUri.startsWith('content://')
+        ? profile.avatarUri
+        : null;
     const payload = {
       id: userId,
       full_name: profile.fullName,
@@ -146,7 +152,7 @@ export const ProfileRemoteService = {
       airline_email: profile.workEmail || null,
       base_airport: baseAirport,
       aircraft: profile.aircraft,
-      avatar_url: profile.avatarUri || null,
+      avatar_url: safeAvatarUrl,
       emergency_contact_phone: getPrimaryEmergencyPhone(profile.emergencyContacts, profile.emergencyPhone) || null,
       is_sos_active: profile.sosEnabled,
       verification_airline: profile.verificationAirline || null,

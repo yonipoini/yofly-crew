@@ -17,6 +17,8 @@ import { Ionicons } from '@expo/vector-icons';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { AppTheme, useTheme } from '../src/theme/theme';
 import { useAuth } from '../src/context/AuthContext';
+import { CrewVerificationService } from '../src/services/CrewVerificationService';
+import { AirlineDomainRecord } from '../src/types/verification';
 
 type AuthMode = 'signup' | 'signin';
 type AuthPage = 'intro' | 'form';
@@ -25,16 +27,33 @@ export default function AuthScreen() {
   const router = useRouter();
   const params = useLocalSearchParams<{ mode?: string; page?: string; email?: string }>();
   const { theme } = useTheme();
-  const { signUpWithWorkEmail, signInWithWorkEmail, isSubmitting } = useAuth();
+  const { signUpWithWorkEmail, resendVerificationEmail, signInWithWorkEmail, isSubmitting } = useAuth();
   const styles = useMemo(() => createStyles(theme), [theme]);
   const [mode, setMode] = useState<AuthMode>(params.mode === 'signup' ? 'signup' : 'signin');
   const [page, setPage] = useState<AuthPage>(params.page === 'intro' ? 'intro' : 'form');
+  const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState(typeof params.email === 'string' ? params.email : '');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [authError, setAuthError] = useState('');
+  const [pendingConfirmEmail, setPendingConfirmEmail] = useState('');
+  const [resendCooldown, setResendCooldown] = useState(false);
+  const [approvedDomains, setApprovedDomains] = useState<AirlineDomainRecord[]>([]);
   const [agreedToEula, setAgreedToEula] = useState(false);
   const [showEulaModal, setShowEulaModal] = useState(false);
+
+  useEffect(() => {
+    void CrewVerificationService.getApprovedAirlineDomains()
+      .then((domains) => setApprovedDomains(domains.filter((d) => d.isActive)))
+      .catch(() => {});
+  }, []);
+
+  const matchedAirlineDomain = useMemo(() => {
+    const normalized = email.trim().toLowerCase();
+    const parts = normalized.split('@');
+    if (parts.length !== 2 || !parts[1]) return null;
+    return approvedDomains.find((item) => item.domain === parts[1]) || null;
+  }, [email, approvedDomains]);
 
   useEffect(() => {
     if (params.mode === 'signup' || params.mode === 'signin') {
@@ -50,11 +69,32 @@ export default function AuthScreen() {
     }
   }, [params.mode, params.page, params.email]);
 
+  const handleResendEmail = async () => {
+    const targetEmail = (pendingConfirmEmail || email).trim().toLowerCase();
+    if (!targetEmail || !targetEmail.includes('@')) {
+      setAuthError('Enter your airline work email first to resend the verification link.');
+      return;
+    }
+
+    try {
+      await resendVerificationEmail(targetEmail);
+      setResendCooldown(true);
+      setTimeout(() => setResendCooldown(false), 30000);
+      Alert.alert(
+        'Verification Email Sent',
+        `We sent a fresh verification link from YoFly Crew (verify@auth.yoflycrew.com) to ${targetEmail}. Check your inbox or junk folder, tap the link, then sign in.`
+      );
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Unable to resend verification email right now.';
+      Alert.alert('Resend Failed', message);
+    }
+  };
+
   const handleSubmit = async () => {
     setAuthError('');
 
     if (!email.trim() || !password.trim()) {
-      setAuthError('Enter your airline work email and password.');
+      setAuthError('Enter your work email and password.');
       return;
     }
 
@@ -69,10 +109,15 @@ export default function AuthScreen() {
           setAuthError('You must read and agree to the EULA to create an account.');
           return;
         }
-        await signUpWithWorkEmail({ email, password });
+        const result = await signUpWithWorkEmail({
+          email,
+          password,
+          fullName: fullName.trim() || undefined,
+        });
+        setPendingConfirmEmail(result.normalizedEmail);
         Alert.alert(
-          'Check Your Work Email',
-          'Supabase sent a confirmation email. Verify that airline email, then sign in to unlock crew access.'
+          'Check Your Airline Email',
+          `We sent a verification link from YoFly Crew (verify@auth.yoflycrew.com) to ${result.normalizedEmail}${result.airlineName ? ` (${result.airlineName})` : ''}.\n\nTap the link in your work email to verify your crew status, then sign in to finish setting up your profile.`
         );
         setMode('signin');
         setPassword('');
@@ -83,6 +128,10 @@ export default function AuthScreen() {
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Authentication failed.';
       setAuthError(message);
+
+      if (message.toLowerCase().includes('not confirmed')) {
+        setPendingConfirmEmail(email.trim().toLowerCase());
+      }
 
       if (mode === 'signup') {
         Alert.alert('Work Email Signup Failed', message);
@@ -209,7 +258,28 @@ export default function AuthScreen() {
                   </TouchableOpacity>
                 </View>
 
-                <Text style={styles.fieldLabel}>Airline work email</Text>
+                {mode === 'signup' ? (
+                  <>
+                    <Text style={styles.fieldLabel}>Your name</Text>
+                    <View style={styles.inputWrap}>
+                      <Ionicons name="person-outline" size={18} color={theme.colors.textMuted} />
+                      <TextInput
+                        value={fullName}
+                        onChangeText={(value) => {
+                          setFullName(value);
+                          setAuthError('');
+                        }}
+                        placeholder="First & last name (e.g. Jordan Rivera)"
+                        placeholderTextColor={theme.colors.textMuted}
+                        autoCapitalize="words"
+                        autoCorrect={false}
+                        style={styles.input}
+                      />
+                    </View>
+                  </>
+                ) : null}
+
+                <Text style={styles.fieldLabel}>{mode === 'signup' ? 'Airline work email' : 'Email'}</Text>
                 <View style={styles.inputWrap}>
                   <Ionicons name="mail-outline" size={18} color={theme.colors.textMuted} />
                   <TextInput
@@ -218,7 +288,7 @@ export default function AuthScreen() {
                       setEmail(value);
                       setAuthError('');
                     }}
-                    placeholder="name@yourairline.com"
+                    placeholder="name@wnco.com, @delta.com, @united.com..."
                     placeholderTextColor={theme.colors.textMuted}
                     keyboardType="email-address"
                     autoCapitalize="none"
@@ -226,6 +296,15 @@ export default function AuthScreen() {
                     style={styles.input}
                   />
                 </View>
+
+                {mode === 'signup' && matchedAirlineDomain ? (
+                  <View style={styles.domainMatchPill}>
+                    <Ionicons name="checkmark-circle" size={16} color={theme.colors.success} />
+                    <Text style={styles.domainMatchText}>
+                      {matchedAirlineDomain.airlineName} (@{matchedAirlineDomain.domain}) — Instant crew verification
+                    </Text>
+                  </View>
+                ) : null}
 
                 <Text style={styles.fieldLabel}>Password</Text>
                 <View style={styles.inputWrap}>
@@ -256,6 +335,27 @@ export default function AuthScreen() {
                   <View style={styles.authErrorCard}>
                     <Ionicons name="alert-circle-outline" size={18} color={theme.colors.error} />
                     <Text style={styles.authErrorText}>{authError}</Text>
+                  </View>
+                ) : null}
+
+                {pendingConfirmEmail ? (
+                  <View style={styles.resendBanner}>
+                    <View style={styles.resendBannerHeader}>
+                      <Ionicons name="mail-unread-outline" size={18} color={theme.colors.accent} />
+                      <Text style={styles.resendBannerText}>
+                        Verification link sent to {pendingConfirmEmail}. Tap it in your work inbox, then sign in below.
+                      </Text>
+                    </View>
+                    <TouchableOpacity
+                      style={[styles.resendBtn, (isSubmitting || resendCooldown) && styles.submitButtonDisabled]}
+                      disabled={isSubmitting || resendCooldown}
+                      onPress={() => void handleResendEmail()}
+                    >
+                      <Ionicons name="refresh-outline" size={14} color={theme.colors.accent} />
+                      <Text style={styles.resendBtnText}>
+                        {resendCooldown ? 'Sent! Wait 30s to resend' : 'Resend Verification Email'}
+                      </Text>
+                    </TouchableOpacity>
                   </View>
                 ) : null}
 
@@ -816,6 +916,61 @@ const createStyles = (theme: AppTheme) =>
       color: theme.colors.error,
       fontSize: 14,
       lineHeight: 20,
+      fontWeight: '800',
+    },
+    domainMatchPill: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 8,
+      borderRadius: 14,
+      borderWidth: 1,
+      borderColor: theme.colors.success + '55',
+      backgroundColor: theme.colors.success + '14',
+      paddingHorizontal: 12,
+      paddingVertical: 9,
+    },
+    domainMatchText: {
+      flex: 1,
+      color: theme.colors.success,
+      fontSize: 13,
+      fontWeight: '800',
+      lineHeight: 18,
+    },
+    resendBanner: {
+      borderRadius: 16,
+      borderWidth: 1,
+      borderColor: theme.colors.accent + '55',
+      backgroundColor: theme.colors.accent + '12',
+      padding: theme.spacing.md,
+      gap: 10,
+    },
+    resendBannerHeader: {
+      flexDirection: 'row',
+      alignItems: 'flex-start',
+      gap: 8,
+    },
+    resendBannerText: {
+      flex: 1,
+      color: theme.colors.text,
+      fontSize: 13,
+      lineHeight: 19,
+      fontWeight: '600',
+    },
+    resendBtn: {
+      alignSelf: 'flex-start',
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 6,
+      borderRadius: theme.roundness.full,
+      borderWidth: 1,
+      borderColor: theme.colors.accent + '66',
+      backgroundColor: theme.colors.surface,
+      paddingHorizontal: 14,
+      paddingVertical: 8,
+    },
+    resendBtnText: {
+      color: theme.colors.accent,
+      fontSize: 13,
       fontWeight: '800',
     },
     noteCard: {

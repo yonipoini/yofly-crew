@@ -84,6 +84,9 @@ export type CrewMapProps = {
   onTempAlertCoordinateChange?: (coordinate: Coordinates) => void;
   onAlertPress?: (alert: Alert) => void;
   onLocateMeRequest?: () => void;
+  publicCrewMembers?: any[];
+  onPublicCrewPress?: (member: any) => void;
+  isPublicOnMap?: boolean;
 };
 
 export function CrewMap({

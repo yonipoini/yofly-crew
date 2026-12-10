@@ -11,6 +11,7 @@ import { CrewAirportSvgMap } from './CrewAirportSvgMap';
 import { runtimeConfig } from '../config/runtime';
 import { AirportTransitRoute } from '../data/airportHubLayouts';
 import { CrewMapboxView } from './CrewMapboxView';
+import { PublicCrewMember } from '../services/CrewPresenceService';
 
 const getAlertIcon = (type: string): keyof typeof Ionicons.glyphMap => {
   switch (type) {
@@ -91,6 +92,9 @@ export type CrewMapProps = {
   tempAlertCoordinate?: Coordinates | null;
   onTempAlertCoordinateChange?: (coordinate: Coordinates) => void;
   onAlertPress?: (alert: Alert) => void;
+  publicCrewMembers?: PublicCrewMember[];
+  onPublicCrewPress?: (member: PublicCrewMember) => void;
+  isPublicOnMap?: boolean;
 };
 
 export function CrewMap({
@@ -132,6 +136,9 @@ export function CrewMap({
   tempAlertCoordinate = null,
   onTempAlertCoordinateChange,
   onAlertPress,
+  publicCrewMembers = [],
+  onPublicCrewPress,
+  isPublicOnMap = false,
 }: CrewMapProps) {
   const mapRef = useRef<MapView | null>(null);
   const markerRefs = useRef<Record<string, any>>({});
@@ -169,6 +176,9 @@ export function CrewMap({
           tempAlertCoordinate={tempAlertCoordinate}
           onTempAlertCoordinateChange={onTempAlertCoordinateChange}
           onAlertPress={onAlertPress}
+          publicCrewMembers={publicCrewMembers}
+          onPublicCrewPress={onPublicCrewPress}
+          isPublicOnMap={isPublicOnMap}
         />
       </View>
     );

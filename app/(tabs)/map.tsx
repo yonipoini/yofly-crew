@@ -1,5 +1,5 @@
 import React, { startTransition, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, AppState, Dimensions, Keyboard, PanResponder, Platform, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View, Alert as RNAlert, Linking, Modal } from 'react-native';
+import { ActivityIndicator, AppState, Dimensions, Image, Keyboard, PanResponder, Platform, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View, Alert as RNAlert, Linking, Modal } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Ionicons } from '@expo/vector-icons';
 import { BlurView } from 'expo-blur';
@@ -33,6 +33,7 @@ import { matchLocationQuery } from '../../src/utils/searchMatcher';
 import { useResponsiveLayout } from '../../src/hooks/useResponsiveLayout';
 import { runtimeConfig } from '../../src/config/runtime';
 import { OrderAheadService } from '../../src/services/OrderAheadService';
+import { CrewPresenceService, PublicCrewMember } from '../../src/services/CrewPresenceService';
 import {
   AirportGroundTransportItem,
   AirportTransitRoute,
@@ -1368,8 +1369,8 @@ const getDirectoryMarkerLocations = (
 export default function MapScreen() {
   const router = useRouter();
   const { theme, isDark } = useTheme();
-  const { profile } = useProfile();
-  const { user } = useAuth();
+  const { profile, updateProfile } = useProfile();
+  const { user, saveProfileToRemote } = useAuth();
   const insets = useSafeAreaInsets();
   const tabBarHeight = useBottomTabBarHeight();
   const { isDualScreenOpen, isTablet, isWideScreen } = useResponsiveLayout();
@@ -1408,6 +1409,11 @@ export default function MapScreen() {
   const [isTerminalSelectorVisible, setIsTerminalSelectorVisible] = useState(false);
   const [isRefreshingDirectoryBusinesses, setIsRefreshingDirectoryBusinesses] = useState(false);
   const [selectedLocation, setSelectedLocation] = useState<CrewLocation | null>(null);
+  const [publicCrewMembers, setPublicCrewMembers] = useState<PublicCrewMember[]>([]);
+  const [selectedPublicCrew, setSelectedPublicCrew] = useState<PublicCrewMember | null>(null);
+  const [isTogglingPublicPresence, setIsTogglingPublicPresence] = useState(false);
+  const lastPresencePublishRef = useRef<{ lat: number; lng: number; time: number } | null>(null);
+  const isPublicOnMap = Boolean(profile.preferences.visibleOnCrewMap);
   const [isUtilityPanelVisible, setIsUtilityPanelVisible] = useState(false);
   const [isAirportPanelExpanded, setIsAirportPanelExpanded] = useState(false);
   const [isLayerPanelExpanded, setIsLayerPanelExpanded] = useState(false);
@@ -1505,6 +1511,164 @@ export default function MapScreen() {
     },
     []
   );
+
+  // Fetch & live-subscribe to opted-in public crew members near the active airport
+  const refreshPublicCrew = useCallback(async () => {
+    if (!user?.id) {
+      setPublicCrewMembers([]);
+      return;
+    }
+    try {
+      const members = await CrewPresenceService.fetchPublicCrew({
+        excludeUserId: user.id,
+        airportCode: activeAirportCode,
+        center: activeAirportCenter,
+        radiusDegrees: 1.5,
+      });
+      setPublicCrewMembers(members);
+    } catch (err) {
+      console.warn('[MapScreen] Failed to refresh public crew:', err);
+    }
+  }, [activeAirportCenter, activeAirportCode, user?.id]);
+
+  useEffect(() => {
+    if (!user?.id) return;
+    void refreshPublicCrew();
+    const unsubscribe = CrewPresenceService.subscribeToPresence(() => {
+      void refreshPublicCrew();
+    });
+    return () => {
+      unsubscribe();
+    };
+  }, [refreshPublicCrew, user?.id]);
+
+  // Publish live presence ONLY when the user explicitly opts in (ALWAYS PRIVATE by default!)
+  useEffect(() => {
+    if (!user?.id) return;
+
+    if (!isPublicOnMap) {
+      if (lastPresencePublishRef.current) {
+        lastPresencePublishRef.current = null;
+        void CrewPresenceService.clearPresence(user.id);
+      }
+      return;
+    }
+
+    if (!userLocation) return;
+
+    const prev = lastPresencePublishRef.current;
+    const now = Date.now();
+    const movedMeters = prev
+      ? Math.hypot(
+          (userLocation.latitude - prev.lat) * 111111,
+          (userLocation.longitude - prev.lng) * 111111 * Math.cos((userLocation.latitude * Math.PI) / 180)
+        )
+      : Infinity;
+
+    if (prev && movedMeters < 25 && now - prev.time < 45000) {
+      return;
+    }
+
+    lastPresencePublishRef.current = {
+      lat: userLocation.latitude,
+      lng: userLocation.longitude,
+      time: now,
+    };
+
+    void CrewPresenceService.publishPresence({
+      userId: user.id,
+      fullName: profile.fullName || 'Crew Member',
+      roleLabel: profile.roleLabel || 'Flight Attendant',
+      airline: profile.airline || 'YoFly Crew',
+      baseAirport: profile.baseAirport || activeAirportCode,
+      avatarUri: profile.avatarUri,
+      airportCode: detectedAirport?.code || activeAirportCode,
+      latitude: userLocation.latitude,
+      longitude: userLocation.longitude,
+    }).catch((err) => {
+      console.warn('[MapScreen] Failed to publish public crew presence:', err);
+    });
+  }, [
+    isPublicOnMap,
+    user?.id,
+    userLocation,
+    profile.fullName,
+    profile.roleLabel,
+    profile.airline,
+    profile.baseAirport,
+    profile.avatarUri,
+    detectedAirport?.code,
+    activeAirportCode,
+  ]);
+
+  const handleToggleMapPublicSharing = useCallback(() => {
+    if (!user?.id || isTogglingPublicPresence) return;
+
+    const commitVisibility = async (nextVisible: boolean) => {
+      setIsTogglingPublicPresence(true);
+      try {
+        const nextProfile = {
+          ...profile,
+          preferences: {
+            ...profile.preferences,
+            visibleOnCrewMap: nextVisible,
+          },
+        };
+        await saveProfileToRemote(nextProfile);
+        updateProfile(nextProfile);
+        if (!nextVisible) {
+          lastPresencePublishRef.current = null;
+          await CrewPresenceService.clearPresence(user.id);
+        } else if (userLocation) {
+          lastPresencePublishRef.current = {
+            lat: userLocation.latitude,
+            lng: userLocation.longitude,
+            time: Date.now(),
+          };
+          await CrewPresenceService.publishPresence({
+            userId: user.id,
+            fullName: nextProfile.fullName || 'Crew Member',
+            roleLabel: nextProfile.roleLabel || 'Flight Attendant',
+            airline: nextProfile.airline || 'YoFly Crew',
+            baseAirport: nextProfile.baseAirport || activeAirportCode,
+            avatarUri: nextProfile.avatarUri,
+            airportCode: detectedAirport?.code || activeAirportCode,
+            latitude: userLocation.latitude,
+            longitude: userLocation.longitude,
+          });
+        }
+        AppSyncService.emit('profile');
+      } catch (err) {
+        RNAlert.alert('Privacy Update Failed', err instanceof Error ? err.message : 'Unable to update map visibility.');
+      } finally {
+        setIsTogglingPublicPresence(false);
+      }
+    };
+
+    if (!isPublicOnMap) {
+      RNAlert.alert(
+        'Go Public on Crew Map?',
+        'Your location is always Private by default. Turning this on shows your mini avatar on the map so other verified pilots & flight attendants nearby can mingle. You can switch back to Private anytime with one tap.',
+        [
+          { text: 'Stay Private', style: 'cancel' },
+          { text: 'Go Public', onPress: () => void commitVisibility(true) },
+        ]
+      );
+      return;
+    }
+
+    void commitVisibility(false);
+  }, [
+    activeAirportCode,
+    detectedAirport?.code,
+    isPublicOnMap,
+    isTogglingPublicPresence,
+    profile,
+    saveProfileToRemote,
+    updateProfile,
+    user?.id,
+    userLocation,
+  ]);
 
   const getActiveSelectorLabel = () => {
     if (selectedTerminalZone === 'ALL' && selectedFloorLevel === 'ALL') {
@@ -2898,6 +3062,7 @@ export default function MapScreen() {
     setIsAddPlaceModalVisible(false);
     setIsAirportPanelExpanded(false);
     setIsLayerPanelExpanded(false);
+    setSelectedPublicCrew(null);
     setSelectedLocation(location);
 
     if (!location) {
@@ -3445,6 +3610,11 @@ export default function MapScreen() {
       return;
     }
 
+    if (selectedPublicCrew) {
+      setSelectedPublicCrew(null);
+      return;
+    }
+
     if (selectedLocation) {
       setSelectedLocation(null);
       return;
@@ -3610,6 +3780,12 @@ export default function MapScreen() {
         navigationRouteGeometry={navigationRouteGeometry}
         transitRoutes={activeHubLayout?.transitRoutes || []}
         onTransitRoutePress={handleTransitRoutePress}
+        publicCrewMembers={publicCrewMembers}
+        isPublicOnMap={isPublicOnMap}
+        onPublicCrewPress={(member) => {
+          setSelectedLocation(null);
+          setSelectedPublicCrew(member);
+        }}
       />
 
       {/* Dark overlay scrim disabled per crew feedback to keep map visible */}
@@ -3977,11 +4153,11 @@ export default function MapScreen() {
           style={[
             styles.mapActionStack,
             { bottom: actionBottom },
-            selectedLocation && styles.mapActionStackRaised,
-            selectedLocation && { bottom: actionRaisedBottom },
+            (selectedLocation || selectedPublicCrew) && styles.mapActionStackRaised,
+            (selectedLocation || selectedPublicCrew) && { bottom: actionRaisedBottom },
           ]}
         >
-          {!selectedLocation && (
+          {!selectedLocation && !selectedPublicCrew && (
             <TouchableOpacity
               style={[styles.mapActionButton, styles.mapActionButtonGlass, { borderColor: 'rgba(129, 140, 248, 0.55)' }]}
               activeOpacity={0.82}
@@ -4075,6 +4251,106 @@ export default function MapScreen() {
           )}
         </View>
       )}
+      {selectedPublicCrew && !selectedLocation ? (() => {
+        const minsAgo = Math.max(
+          1,
+          Math.round((Date.now() - new Date(selectedPublicCrew.updatedAt).getTime()) / 60000)
+        );
+        const activeLabel = minsAgo < 2 ? 'Active just now' : `Active ${minsAgo}m ago`;
+        const crewDist = userLocation
+          ? (() => {
+              const miles = getDistanceMiles(userLocation, {
+                latitude: selectedPublicCrew.latitude,
+                longitude: selectedPublicCrew.longitude,
+              });
+              if (miles > 15) return null;
+              const meters = Math.round(miles * 1609.34);
+              return meters < 1000 ? `${meters}m away` : `${miles.toFixed(1)} mi away`;
+            })()
+          : null;
+        const initials = (selectedPublicCrew.fullName || 'YC')
+          .trim()
+          .split(/\s+/)
+          .filter(Boolean)
+          .slice(0, 2)
+          .map((w) => w[0]?.toUpperCase() || '')
+          .join('') || 'YC';
+
+        return (
+          <View style={[styles.selectedLocationCard, { bottom: tabBarHeight + 14 }]}>
+            {Platform.OS === 'ios' ? (
+              <BlurView intensity={78} tint={isDark ? 'dark' : 'light'} style={StyleSheet.absoluteFill} />
+            ) : null}
+            <View style={[styles.selectedCardAccentBar, { backgroundColor: '#10B981' }]} />
+
+            <View style={styles.selectedCardHeader}>
+              <View style={styles.crewMingleAvatarWrap}>
+                {selectedPublicCrew.avatarUri ? (
+                  <Image source={{ uri: selectedPublicCrew.avatarUri }} style={styles.crewMingleAvatar} />
+                ) : (
+                  <View style={styles.crewMingleAvatarFallback}>
+                    <Text style={styles.crewMingleAvatarText}>{initials}</Text>
+                  </View>
+                )}
+                <View style={styles.crewMingleOnlineDot} />
+              </View>
+
+              <View style={styles.selectedCardTitleWrap}>
+                <View style={styles.selectedCardCategoryRow}>
+                  <Text style={[styles.selectedCardCategory, { color: '#10B981' }]}>
+                    {selectedPublicCrew.roleLabel}
+                  </Text>
+                  <Text style={styles.selectedCardLabelBadge}>{selectedPublicCrew.baseAirport} Base</Text>
+                  {crewDist ? <Text style={styles.selectedCardLabelBadge}>{crewDist}</Text> : null}
+                </View>
+                <Text style={styles.selectedCardTitle} numberOfLines={1}>
+                  {selectedPublicCrew.fullName}
+                </Text>
+                <Text style={styles.crewMingleSub} numberOfLines={1}>
+                  {selectedPublicCrew.airline} · {activeLabel}
+                </Text>
+              </View>
+
+              <TouchableOpacity
+                style={styles.selectedCardCloseButton}
+                onPress={() => setSelectedPublicCrew(null)}
+                hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+              >
+                <Ionicons name="close" size={18} color={theme.colors.textMuted} />
+              </TouchableOpacity>
+            </View>
+
+            <View style={styles.selectedCardActions}>
+              <TouchableOpacity
+                style={[styles.actionPrimaryButton, { backgroundColor: '#10B981' }]}
+                onPress={() => {
+                  setSelectedPublicCrew(null);
+                  router.push('/chat');
+                }}
+              >
+                <Ionicons name="chatbubbles" size={15} color="#FFFFFF" />
+                <Text style={styles.actionPrimaryText}>Say Hi in Crew Chat</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={styles.actionSecondaryButton}
+                onPress={() => {
+                  focusMap(
+                    {
+                      latitude: selectedPublicCrew.latitude,
+                      longitude: selectedPublicCrew.longitude,
+                    },
+                    DETAIL_DELTA
+                  );
+                }}
+              >
+                <Ionicons name="locate-outline" size={15} color={theme.colors.text} />
+                <Text style={styles.actionSecondaryText}>Focus</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        );
+      })() : null}
+
       {selectedLocation ? (() => {
         const isUtil = isUtilityNavigationSpot(selectedLocation);
         const spotMeta: { label: string; icon: keyof typeof Ionicons.glyphMap; color: string } = isUtil
@@ -4463,6 +4739,40 @@ export default function MapScreen() {
                 </TouchableOpacity>
               ) : null}
 
+              {/* 1-Tap Map Privacy Pill (Private by default — opt in to show mini avatar to nearby crew) */}
+              <TouchableOpacity
+                style={[
+                  styles.crewPrivacyPill,
+                  isPublicOnMap && styles.crewPrivacyPillPublic,
+                ]}
+                activeOpacity={0.82}
+                disabled={isTogglingPublicPresence}
+                onPress={handleToggleMapPublicSharing}
+              >
+                {Platform.OS === 'ios' && !isPublicOnMap ? (
+                  <BlurView intensity={60} tint={isDark ? 'dark' : 'light'} style={StyleSheet.absoluteFill} />
+                ) : null}
+                <Ionicons
+                  name={isPublicOnMap ? 'radio' : 'lock-closed-outline'}
+                  size={13}
+                  color={isPublicOnMap ? '#050505' : theme.colors.textMuted}
+                />
+                <Text
+                  style={[
+                    styles.crewPrivacyPillText,
+                    isPublicOnMap && styles.crewPrivacyPillTextPublic,
+                  ]}
+                >
+                  {isPublicOnMap
+                    ? publicCrewMembers.length > 0
+                      ? `Public · ${publicCrewMembers.length} Crew`
+                      : 'Public'
+                    : publicCrewMembers.length > 0
+                      ? `Private · ${publicCrewMembers.length}`
+                      : 'Private'}
+                </Text>
+              </TouchableOpacity>
+
               {/* 1-Tap Liquid Glass Floor Switcher for multi-level terminals */}
               {selectedTerminalZone !== 'ALL' && getSelectorLevelsForZone().length > 1 ? (
                 <View style={styles.quickFloorRail}>
@@ -4755,7 +5065,7 @@ export default function MapScreen() {
         )
       )}
 
-      {!isNavigating && !selectedLocation && !isUtilityPanelVisible && (displayMode !== 'AIRPORT' || isMapboxActive) && (
+      {!isNavigating && !selectedLocation && !selectedPublicCrew && !isUtilityPanelVisible && (displayMode !== 'AIRPORT' || isMapboxActive) && (
         <View style={[styles.floatingBottomControls, { bottom: keyboardHeight > 0 ? keyboardHeight + 8 : tabBarHeight + 16 }]} pointerEvents="box-none">
           {directorySearchQuery.trim().length > 0 && (
             <View style={styles.floatingSearchResultsContainer}>
@@ -7386,5 +7696,80 @@ const createStyles = (theme: AppTheme, isDark: boolean) =>
       color: '#FFFFFF',
       fontSize: 14,
       fontWeight: '800',
+    },
+    crewPrivacyPill: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 6,
+      overflow: 'hidden',
+      paddingHorizontal: 12,
+      paddingVertical: 7,
+      borderRadius: 18,
+      backgroundColor: isDark ? 'rgba(18, 20, 32, 0.62)' : 'rgba(255, 255, 255, 0.84)',
+      borderWidth: 1,
+      borderColor: isDark ? 'rgba(255, 255, 255, 0.2)' : 'rgba(15, 23, 42, 0.14)',
+      shadowColor: '#000',
+      shadowOffset: { width: 0, height: 4 },
+      shadowOpacity: 0.22,
+      shadowRadius: 8,
+      elevation: 4,
+    },
+    crewPrivacyPillPublic: {
+      backgroundColor: '#10B981',
+      borderColor: '#34D399',
+    },
+    crewPrivacyPillText: {
+      color: theme.colors.text,
+      fontSize: 12,
+      fontWeight: '800',
+    },
+    crewPrivacyPillTextPublic: {
+      color: '#050505',
+      fontWeight: '900',
+    },
+    crewMingleAvatarWrap: {
+      position: 'relative',
+      width: 48,
+      height: 48,
+    },
+    crewMingleAvatar: {
+      width: 48,
+      height: 48,
+      borderRadius: 24,
+      borderWidth: 2,
+      borderColor: '#10B981',
+      backgroundColor: '#111827',
+    },
+    crewMingleAvatarFallback: {
+      width: 48,
+      height: 48,
+      borderRadius: 24,
+      borderWidth: 2,
+      borderColor: '#10B981',
+      backgroundColor: '#1E1B4B',
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    crewMingleAvatarText: {
+      color: '#FFFFFF',
+      fontSize: 16,
+      fontWeight: '900',
+    },
+    crewMingleOnlineDot: {
+      position: 'absolute',
+      right: 1,
+      bottom: 1,
+      width: 12,
+      height: 12,
+      borderRadius: 6,
+      backgroundColor: '#10B981',
+      borderWidth: 2,
+      borderColor: theme.colors.surface,
+    },
+    crewMingleSub: {
+      color: theme.colors.textMuted,
+      fontSize: 12.5,
+      fontWeight: '600',
+      marginTop: 2,
     },
   });

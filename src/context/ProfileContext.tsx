@@ -129,7 +129,7 @@ const defaultProfile: ProfileState = {
     dailyDigest: true,
     layoverChat: true,
     dealsAndPerks: true,
-    visibleOnCrewMap: true,
+    visibleOnCrewMap: false,
     opsContextMode: 'BASE',
     activeOpsAirport: DEFAULT_AIRPORT_CODE,
     layoverAirport: '',

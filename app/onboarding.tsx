@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  ActivityIndicator,
   Alert,
   Image,
   KeyboardAvoidingView,
@@ -11,6 +12,7 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
+import * as ImagePicker from 'expo-image-picker';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useLocalSearchParams, useRouter } from 'expo-router';
@@ -18,12 +20,16 @@ import { AppTheme, ThemeMode, useTheme } from '../src/theme/theme';
 import { ProfileState, useProfile } from '../src/context/ProfileContext';
 import { useAuth } from '../src/context/AuthContext';
 import { AirportOption, AirportSearchService } from '../src/services/AirportSearchService';
+import { ProfileMediaService } from '../src/services/ProfileMediaService';
+import { CrewVerificationService } from '../src/services/CrewVerificationService';
+import { AirlineDomainRecord } from '../src/types/verification';
 import { syncProfileAirportSelection } from '../src/utils/profileAirportSync';
 
 type OnboardingStep = 'features' | 'setup' | 'verify-intro' | 'verify-form';
 type AuthMode = 'signup' | 'signin';
 
 const ROLE_OPTIONS = ['Pilot', 'Flight Attendant'] as const;
+const QUICK_BASE_AIRPORTS = ['MCO', 'ATL', 'DFW', 'JFK', 'LAX', 'ORD', 'MIA', 'FLL'] as const;
 const FEATURE_ITEMS = [
   {
     icon: 'airplane-outline' as const,
@@ -90,13 +96,19 @@ export default function OnboardingScreen() {
   const {
     session,
     signUpWithWorkEmail,
+    resendVerificationEmail,
     signInWithWorkEmail,
     isSubmitting,
     saveProfileToRemote,
   } = useAuth();
   const styles = useMemo(() => createStyles(theme), [theme]);
 
-  const [selectedRole, setSelectedRole] = useState(profile.roleLabel || 'Pilot');
+  const [fullName, setFullName] = useState(profile.fullName || '');
+  const [avatarUri, setAvatarUri] = useState<string | undefined>(profile.avatarUri);
+  const [airlineInput, setAirlineInput] = useState(
+    profile.airline && profile.airline !== 'YoFly Crew' ? profile.airline : ''
+  );
+  const [selectedRole, setSelectedRole] = useState(profile.roleLabel || 'Flight Attendant');
   const [airportQuery, setAirportQuery] = useState(profile.baseAirport || '');
   const [selectedAirport, setSelectedAirport] = useState<AirportOption | null>(
     AirportSearchService.resolveUsAirport(profile.baseAirport || '')
@@ -105,12 +117,40 @@ export default function OnboardingScreen() {
   const [email, setEmail] = useState(profile.workEmail || '');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
+  const [isSavingSetup, setIsSavingSetup] = useState(false);
+  const [pendingConfirmEmail, setPendingConfirmEmail] = useState('');
+  const [approvedDomains, setApprovedDomains] = useState<AirlineDomainRecord[]>([]);
   const hasVerifiedEmail = Boolean(session?.user?.email_confirmed_at);
   const requestedStep = resolveRequestedStep(
     typeof params.step === 'string' ? params.step : undefined,
     hasVerifiedEmail
   );
   const [step, setStep] = useState<OnboardingStep>(requestedStep);
+
+  useEffect(() => {
+    void CrewVerificationService.getApprovedAirlineDomains()
+      .then((domains) => setApprovedDomains(domains.filter((d) => d.isActive)))
+      .catch(() => {});
+  }, []);
+
+  useEffect(() => {
+    if (!fullName && profile.fullName) {
+      setFullName(profile.fullName);
+    }
+    if (!avatarUri && profile.avatarUri) {
+      setAvatarUri(profile.avatarUri);
+    }
+    if (!airlineInput && profile.airline && profile.airline !== 'YoFly Crew') {
+      setAirlineInput(profile.airline);
+    }
+  }, [profile.fullName, profile.avatarUri, profile.airline]);
+
+  const matchedAirlineDomain = useMemo(() => {
+    const normalized = email.trim().toLowerCase();
+    const parts = normalized.split('@');
+    if (parts.length !== 2 || !parts[1]) return null;
+    return approvedDomains.find((item) => item.domain === parts[1]) || null;
+  }, [email, approvedDomains]);
 
   const airportResults = useMemo(() => {
     const trimmedQuery = airportQuery.trim();
@@ -126,25 +166,76 @@ export default function OnboardingScreen() {
     setStep(requestedStep);
   }, [requestedStep]);
 
+  const handlePickOnboardingPhoto = async () => {
+    const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
+    if (!permission.granted) {
+      Alert.alert('Photo Permission', 'Allow photo library access so you can add a crew profile picture.');
+      return;
+    }
+
+    const result = await ImagePicker.launchImageLibraryAsync({
+      mediaTypes: ['images'],
+      allowsEditing: true,
+      aspect: [1, 1],
+      quality: 0.85,
+    });
+
+    if (!result.canceled && result.assets[0]?.uri) {
+      setAvatarUri(result.assets[0].uri);
+    }
+  };
+
   const persistSetupSelections = async (workEmailOverride = profile.workEmail) => {
+    const trimmedName = fullName.trim();
+    if (!trimmedName) {
+      Alert.alert('Add Your Name', 'Enter your name so fellow crew can recognize you.');
+      return null;
+    }
+
     const resolvedAirport = selectedAirport ?? AirportSearchService.resolveUsAirport(airportQuery);
 
     if (!resolvedAirport) {
-      Alert.alert('Choose A Base', 'Select a real U.S. base airport from the search results first.');
+      Alert.alert('Choose A Base', 'Select a real U.S. base airport from the search results or quick hubs first.');
       return null;
     }
+
+    let finalAvatarUri = avatarUri;
+    if (
+      session?.user?.id &&
+      finalAvatarUri &&
+      !finalAvatarUri.startsWith('http') &&
+      !finalAvatarUri.startsWith('avatars/')
+    ) {
+      finalAvatarUri = await ProfileMediaService.uploadAvatar(session.user.id, finalAvatarUri);
+      setAvatarUri(finalAvatarUri);
+    }
+
+    const resolvedAirline =
+      airlineInput.trim() ||
+      profile.verificationAirline ||
+      (profile.airline && profile.airline !== 'YoFly Crew' ? profile.airline : 'YoFly Crew');
 
     const nextProfile = syncProfileAirportSelection(
       {
         ...profile,
+        fullName: trimmedName,
+        avatarUri: finalAvatarUri,
+        airline: resolvedAirline,
         roleLabel: selectedRole,
         workEmail: workEmailOverride,
+        preferences: {
+          ...profile.preferences,
+          visibleOnCrewMap: false, // Always private by default
+        },
       },
       resolvedAirport.code,
       profile.baseAirport
     );
 
     mergeProfile({
+      fullName: nextProfile.fullName,
+      avatarUri: nextProfile.avatarUri,
+      airline: nextProfile.airline,
       roleLabel: nextProfile.roleLabel,
       baseAirport: nextProfile.baseAirport,
       preferences: nextProfile.preferences,
@@ -158,6 +249,9 @@ export default function OnboardingScreen() {
   const finalizeOnboarding = async (nextProfile: ProfileState) => {
     await saveProfileToRemote(nextProfile);
     mergeProfile({
+      fullName: nextProfile.fullName,
+      avatarUri: nextProfile.avatarUri,
+      airline: nextProfile.airline,
       roleLabel: nextProfile.roleLabel,
       baseAirport: nextProfile.baseAirport,
       workEmail: nextProfile.workEmail,
@@ -168,28 +262,45 @@ export default function OnboardingScreen() {
   };
 
   const handleSetupContinue = async () => {
-    const nextProfile = await persistSetupSelections();
-    if (!nextProfile) {
-      return;
-    }
+    setIsSavingSetup(true);
+    try {
+      const verifiedEmail = session?.user?.email?.trim().toLowerCase();
+      const nextProfile = await persistSetupSelections(verifiedEmail || profile.workEmail);
+      if (!nextProfile) {
+        return;
+      }
 
-    setStep('verify-intro');
+      if (hasVerifiedEmail) {
+        await finalizeOnboarding(nextProfile);
+        return;
+      }
+
+      setStep('verify-intro');
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Unable to save your profile right now.';
+      Alert.alert('Profile Save Failed', message);
+    } finally {
+      setIsSavingSetup(false);
+    }
   };
 
   const handleFinishVerifiedSetup = async () => {
-    const verifiedEmail = session?.user?.email?.trim().toLowerCase();
-    const nextProfile = await persistSetupSelections(verifiedEmail || email.trim().toLowerCase());
-
-    if (!nextProfile) {
-      setStep('setup');
-      return;
-    }
-
+    setIsSavingSetup(true);
     try {
+      const verifiedEmail = session?.user?.email?.trim().toLowerCase();
+      const nextProfile = await persistSetupSelections(verifiedEmail || email.trim().toLowerCase());
+
+      if (!nextProfile) {
+        setStep('setup');
+        return;
+      }
+
       await finalizeOnboarding(nextProfile);
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Unable to finish onboarding.';
       Alert.alert('Finish Setup Failed', message);
+    } finally {
+      setIsSavingSetup(false);
     }
   };
 
@@ -219,15 +330,26 @@ export default function OnboardingScreen() {
         return;
       }
 
-      await signUpWithWorkEmail({ email: normalizedEmail, password });
+      const result = await signUpWithWorkEmail({
+        email: normalizedEmail,
+        password,
+        fullName: nextProfile.fullName,
+        roleLabel: nextProfile.roleLabel,
+        airline: nextProfile.airline,
+        baseAirport: nextProfile.baseAirport,
+      });
+      setPendingConfirmEmail(result.normalizedEmail);
       Alert.alert(
-        'Check Your Work Email',
-        'We sent a verification email. Tap it, then come back here to finish your crew access.'
+        'Check Your Airline Email',
+        `We sent a verification link from YoFly Crew (verify@auth.yoflycrew.com) to ${result.normalizedEmail}. Tap the link in your work inbox, then sign in to enter the app.`
       );
       setMode('signin');
       setPassword('');
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Authentication failed.';
+      if (message.toLowerCase().includes('not confirmed')) {
+        setPendingConfirmEmail(normalizedEmail);
+      }
       Alert.alert(mode === 'signup' ? 'Work Email Signup Failed' : 'Sign In Failed', message);
     }
   };
@@ -353,8 +475,59 @@ export default function OnboardingScreen() {
             <View style={styles.card}>
               <Text style={styles.sectionTitle}>Crew Profile</Text>
               <Text style={styles.sectionText}>
-                This gives the app the right crew context from the start.
+                Add your name and photo so fellow crew know who you are. You can edit anytime.
               </Text>
+
+              {/* Profile Photo Picker */}
+              <View style={styles.avatarPickerRow}>
+                <TouchableOpacity
+                  style={styles.avatarPickerWrap}
+                  activeOpacity={0.82}
+                  onPress={() => void handlePickOnboardingPhoto()}
+                >
+                  {avatarUri ? (
+                    <Image source={{ uri: avatarUri }} style={styles.avatarPickerImage} />
+                  ) : (
+                    <View style={styles.avatarPickerPlaceholder}>
+                      <Ionicons name="camera-outline" size={28} color={theme.colors.accent} />
+                    </View>
+                  )}
+                  <View style={styles.avatarPickerBadge}>
+                    <Ionicons name="add" size={14} color={theme.colors.background} />
+                  </View>
+                </TouchableOpacity>
+                <View style={styles.avatarPickerCopy}>
+                  <Text style={styles.avatarPickerTitle}>
+                    {avatarUri ? 'Crew photo ready' : 'Add a profile photo'}
+                  </Text>
+                  <Text style={styles.avatarPickerHint}>
+                    Optional — shows on your crew card and mini map avatar if you ever opt in to public sharing.
+                  </Text>
+                  <TouchableOpacity
+                    style={styles.avatarPickerBtn}
+                    onPress={() => void handlePickOnboardingPhoto()}
+                  >
+                    <Ionicons name="image-outline" size={14} color={theme.colors.accent} />
+                    <Text style={styles.avatarPickerBtnText}>
+                      {avatarUri ? 'Change Photo' : 'Choose Photo'}
+                    </Text>
+                  </TouchableOpacity>
+                </View>
+              </View>
+
+              <Text style={styles.fieldLabel}>Your name</Text>
+              <View style={styles.inputWrap}>
+                <Ionicons name="person-outline" size={18} color={theme.colors.textMuted} />
+                <TextInput
+                  value={fullName}
+                  onChangeText={setFullName}
+                  placeholder="First & last name"
+                  placeholderTextColor={theme.colors.textMuted}
+                  autoCapitalize="words"
+                  autoCorrect={false}
+                  style={styles.input}
+                />
+              </View>
 
               <Text style={styles.fieldLabel}>Crew role</Text>
               <View style={styles.roleRow}>
@@ -374,10 +547,46 @@ export default function OnboardingScreen() {
                 })}
               </View>
 
+              <Text style={styles.fieldLabel}>Airline (optional)</Text>
+              <View style={styles.inputWrap}>
+                <Ionicons name="airplane-outline" size={18} color={theme.colors.textMuted} />
+                <TextInput
+                  value={airlineInput}
+                  onChangeText={setAirlineInput}
+                  placeholder="e.g. Southwest Airlines, Delta, United"
+                  placeholderTextColor={theme.colors.textMuted}
+                  autoCapitalize="words"
+                  autoCorrect={false}
+                  style={styles.input}
+                />
+              </View>
+
               <Text style={styles.fieldLabel}>Base airport</Text>
               <Text style={styles.helperText}>
-                Search United States airports by code or airport name.
+                Tap a quick hub or search any U.S. airport by code or name.
               </Text>
+              <View style={styles.quickAirportRow}>
+                {QUICK_BASE_AIRPORTS.map((code) => {
+                  const isActive = selectedAirport?.code === code || airportQuery.trim().toUpperCase() === code;
+                  return (
+                    <TouchableOpacity
+                      key={code}
+                      style={[styles.quickAirportChip, isActive && styles.quickAirportChipActive]}
+                      onPress={() => {
+                        const found = AirportSearchService.resolveUsAirport(code);
+                        if (found) {
+                          setSelectedAirport(found);
+                          setAirportQuery(`${found.code} · ${found.name}`);
+                        }
+                      }}
+                    >
+                      <Text style={[styles.quickAirportText, isActive && styles.quickAirportTextActive]}>
+                        {code}
+                      </Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </View>
               <View style={styles.inputWrap}>
                 <Ionicons name="search-outline" size={18} color={theme.colors.textMuted} />
                 <TextInput
@@ -386,7 +595,7 @@ export default function OnboardingScreen() {
                     setAirportQuery(value);
                     setSelectedAirport(null);
                   }}
-                  placeholder="JFK or John F Kennedy"
+                  placeholder="MCO, JFK, ATL, DFW..."
                   placeholderTextColor={theme.colors.textMuted}
                   autoCapitalize="characters"
                   autoCorrect={false}
@@ -420,6 +629,13 @@ export default function OnboardingScreen() {
                 </View>
               ) : null}
 
+              <View style={styles.privacyNoticeCard}>
+                <Ionicons name="lock-closed" size={16} color={theme.colors.accent} />
+                <Text style={styles.privacyNoticeText}>
+                  Your live map location is always Private by default. You can opt in to show your mini avatar to nearby crew anytime from Map or Profile.
+                </Text>
+              </View>
+
               <Text style={styles.sectionTitle}>Choose Your Cabin Mode</Text>
               <Text style={styles.sectionText}>
                 Tap either card and the onboarding screen will switch immediately.
@@ -443,12 +659,24 @@ export default function OnboardingScreen() {
               </View>
 
               <View style={styles.navRow}>
-                <TouchableOpacity style={styles.navSecondaryButton} onPress={() => setStep('features')}>
-                  <Ionicons name="arrow-back" size={16} color={theme.colors.text} />
-                  <Text style={styles.navSecondaryText} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75}>Back</Text>
-                </TouchableOpacity>
-                <TouchableOpacity style={styles.navPrimaryButton} onPress={handleSetupContinue}>
-                  <Text style={styles.navPrimaryText} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75}>Continue</Text>
+                {!hasVerifiedEmail ? (
+                  <TouchableOpacity style={styles.navSecondaryButton} onPress={() => setStep('features')}>
+                    <Ionicons name="arrow-back" size={16} color={theme.colors.text} />
+                    <Text style={styles.navSecondaryText} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75}>Back</Text>
+                  </TouchableOpacity>
+                ) : null}
+                <TouchableOpacity
+                  style={[styles.navPrimaryButton, isSavingSetup && styles.submitButtonDisabled]}
+                  disabled={isSavingSetup}
+                  onPress={() => void handleSetupContinue()}
+                >
+                  {isSavingSetup ? (
+                    <ActivityIndicator size="small" color="#000000" />
+                  ) : (
+                    <Text style={styles.navPrimaryText} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75}>
+                      {hasVerifiedEmail ? 'Save & Enter App' : 'Continue'}
+                    </Text>
+                  )}
                 </TouchableOpacity>
               </View>
             </View>
@@ -546,7 +774,7 @@ export default function OnboardingScreen() {
                     <TextInput
                       value={email}
                       onChangeText={setEmail}
-                      placeholder="name@yourairline.com"
+                      placeholder="name@wnco.com, @delta.com..."
                       placeholderTextColor={theme.colors.textMuted}
                       keyboardType="email-address"
                       autoCapitalize="none"
@@ -554,6 +782,15 @@ export default function OnboardingScreen() {
                       style={styles.input}
                     />
                   </View>
+
+                  {mode === 'signup' && matchedAirlineDomain ? (
+                    <View style={styles.domainMatchCard}>
+                      <Ionicons name="checkmark-circle" size={16} color={theme.colors.success} />
+                      <Text style={styles.domainMatchCardText}>
+                        {matchedAirlineDomain.airlineName} (@{matchedAirlineDomain.domain}) — Instant crew verification
+                      </Text>
+                    </View>
+                  ) : null}
 
                   <Text style={styles.fieldLabel}>Password</Text>
                   <View style={styles.inputWrap}>
@@ -576,6 +813,28 @@ export default function OnboardingScreen() {
                       />
                     </TouchableOpacity>
                   </View>
+
+                  {pendingConfirmEmail ? (
+                    <TouchableOpacity
+                      style={styles.resendLinkBtn}
+                      disabled={isSubmitting}
+                      onPress={() => {
+                        void resendVerificationEmail(pendingConfirmEmail)
+                          .then(() =>
+                            Alert.alert(
+                              'Verification Email Resent',
+                              `Sent a new verification link to ${pendingConfirmEmail}.`
+                            )
+                          )
+                          .catch((err) =>
+                            Alert.alert('Resend Failed', err instanceof Error ? err.message : 'Unable to resend email.')
+                          );
+                      }}
+                    >
+                      <Ionicons name="refresh-outline" size={15} color={theme.colors.accent} />
+                      <Text style={styles.resendLinkText}>Resend verification email to {pendingConfirmEmail}</Text>
+                    </TouchableOpacity>
+                  ) : null}
 
                   <View style={styles.noteCard}>
                     <Ionicons name="shield-checkmark-outline" size={16} color={theme.colors.accent} />
@@ -1187,5 +1446,159 @@ const createStyles = (theme: AppTheme) =>
       fontWeight: '900',
       textAlign: 'center',
       lineHeight: 20,
+    },
+    avatarPickerRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 16,
+      borderRadius: 22,
+      borderWidth: 1,
+      borderColor: theme.colors.border,
+      backgroundColor: theme.colors.input,
+      padding: 14,
+    },
+    avatarPickerWrap: {
+      position: 'relative',
+      width: 78,
+      height: 78,
+    },
+    avatarPickerImage: {
+      width: 78,
+      height: 78,
+      borderRadius: 39,
+      borderWidth: 2,
+      borderColor: theme.colors.primary,
+    },
+    avatarPickerPlaceholder: {
+      width: 78,
+      height: 78,
+      borderRadius: 39,
+      backgroundColor: theme.colors.cardSoft,
+      borderWidth: 1.5,
+      borderStyle: 'dashed',
+      borderColor: theme.colors.accent + '88',
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    avatarPickerBadge: {
+      position: 'absolute',
+      right: 0,
+      bottom: 0,
+      width: 24,
+      height: 24,
+      borderRadius: 12,
+      backgroundColor: theme.colors.accent,
+      alignItems: 'center',
+      justifyContent: 'center',
+      borderWidth: 2,
+      borderColor: theme.colors.surface,
+    },
+    avatarPickerCopy: {
+      flex: 1,
+      gap: 4,
+    },
+    avatarPickerTitle: {
+      color: theme.colors.text,
+      fontSize: 16,
+      fontWeight: '900',
+    },
+    avatarPickerHint: {
+      color: theme.colors.textMuted,
+      fontSize: 12.5,
+      lineHeight: 17,
+    },
+    avatarPickerBtn: {
+      alignSelf: 'flex-start',
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 6,
+      marginTop: 4,
+      paddingHorizontal: 12,
+      paddingVertical: 6,
+      borderRadius: theme.roundness.full,
+      borderWidth: 1,
+      borderColor: theme.colors.accent + '55',
+      backgroundColor: theme.colors.accent + '14',
+    },
+    avatarPickerBtnText: {
+      color: theme.colors.accent,
+      fontSize: 12.5,
+      fontWeight: '800',
+    },
+    quickAirportRow: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      gap: 8,
+    },
+    quickAirportChip: {
+      paddingHorizontal: 13,
+      paddingVertical: 8,
+      borderRadius: theme.roundness.full,
+      borderWidth: 1,
+      borderColor: theme.colors.border,
+      backgroundColor: theme.colors.input,
+    },
+    quickAirportChipActive: {
+      backgroundColor: theme.colors.primary,
+      borderColor: theme.colors.primary,
+    },
+    quickAirportText: {
+      color: theme.colors.text,
+      fontSize: 13,
+      fontWeight: '900',
+    },
+    quickAirportTextActive: {
+      color: '#000000',
+    },
+    privacyNoticeCard: {
+      flexDirection: 'row',
+      alignItems: 'flex-start',
+      gap: 10,
+      borderRadius: 18,
+      borderWidth: 1,
+      borderColor: theme.colors.accent + '44',
+      backgroundColor: theme.colors.accent + '10',
+      padding: 14,
+    },
+    privacyNoticeText: {
+      flex: 1,
+      color: theme.colors.textMuted,
+      fontSize: 13,
+      lineHeight: 19,
+      fontWeight: '600',
+    },
+    domainMatchCard: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 8,
+      borderRadius: 14,
+      borderWidth: 1,
+      borderColor: theme.colors.success + '55',
+      backgroundColor: theme.colors.success + '14',
+      paddingHorizontal: 12,
+      paddingVertical: 10,
+    },
+    domainMatchCardText: {
+      flex: 1,
+      color: theme.colors.success,
+      fontSize: 13,
+      fontWeight: '800',
+    },
+    resendLinkBtn: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 8,
+      paddingVertical: 8,
+      paddingHorizontal: 12,
+      borderRadius: 14,
+      borderWidth: 1,
+      borderColor: theme.colors.accent + '55',
+      backgroundColor: theme.colors.accent + '12',
+    },
+    resendLinkText: {
+      flex: 1,
+      color: theme.colors.accent,
+      fontSize: 13,
+      fontWeight: '800',
     },
   });

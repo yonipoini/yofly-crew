@@ -7,6 +7,7 @@ import { supabase } from '../lib/supabase';
 import { AdminService } from '../services/AdminService';
 import { CrewVerificationService } from '../services/CrewVerificationService';
 import { ProfileRemoteService } from '../services/ProfileRemoteService';
+import { CrewPresenceService } from '../services/CrewPresenceService';
 import { CrewVerificationMethod, CrewVerificationStatus } from '../types/verification';
 import { useProfile } from './ProfileContext';
 import { ModerationService } from '../services/ModerationService';
@@ -18,7 +19,15 @@ interface AuthContextValue {
   isSubmitting: boolean;
   isAdmin: boolean;
   isPasswordRecoveryFlow: boolean;
-  signUpWithWorkEmail: (params: { email: string; password: string }) => Promise<void>;
+  signUpWithWorkEmail: (params: {
+    email: string;
+    password: string;
+    fullName?: string;
+    roleLabel?: string;
+    airline?: string;
+    baseAirport?: string;
+  }) => Promise<{ airlineName?: string; normalizedEmail: string }>;
+  resendVerificationEmail: (email: string) => Promise<void>;
   signInWithWorkEmail: (params: { email: string; password: string }) => Promise<void>;
   sendPasswordRecoveryEmail: (email: string) => Promise<void>;
   updatePassword: (password: string) => Promise<void>;
@@ -28,13 +37,13 @@ interface AuthContextValue {
 }
 
 const AuthContext = createContext<AuthContextValue | undefined>(undefined);
-const EMAIL_REDIRECT_TO = Linking.createURL('/onboarding', {
-  queryParams: { step: 'verify-form' },
-});
+// Matches Supabase live site_url so email links work reliably on corporate desktop webmail & iOS Mail,
+// then deep-link back into yoflycrew://auth with the verified session tokens.
+const EMAIL_REDIRECT_TO = 'https://www.yoflycrew.com/verified.html';
 const PASSWORD_RESET_REDIRECT_TO =
   Platform.OS === 'web' && typeof window !== 'undefined'
     ? `${window.location.origin}/reset-password`
-    : Linking.createURL('/reset-password');
+    : 'yoflycrew://auth';
 const LOCAL_PROFILE_WRITE_GUARD_MS = 12000;
 
 const SUPABASE_PROJECT_URL = process.env.EXPO_PUBLIC_SUPABASE_URL || '';
@@ -116,6 +125,11 @@ export const AuthProvider: React.FC<React.PropsWithChildren> = ({ children }) =>
     const code = typeof queryParams.code === 'string' ? queryParams.code : undefined;
     const accessToken = hashParams.get('access_token');
     const refreshToken = hashParams.get('refresh_token');
+    const authType = String(hashParams.get('type') || queryParams.type || '').toLowerCase();
+    const isRecoveryLink =
+      authType === 'recovery' ||
+      String(parsed.path || '').toLowerCase().includes('reset-password') ||
+      url.toLowerCase().includes('reset-password');
     const authKey = code
       ? `code:${code}`
       : accessToken && refreshToken
@@ -150,7 +164,9 @@ export const AuthProvider: React.FC<React.PropsWithChildren> = ({ children }) =>
         }
 
         cleanupWebRecoveryUrl();
-        setIsPasswordRecoveryFlow(true);
+        if (isRecoveryLink) {
+          setIsPasswordRecoveryFlow(true);
+        }
         setSession(data.session);
         return data.session;
       }
@@ -172,7 +188,9 @@ export const AuthProvider: React.FC<React.PropsWithChildren> = ({ children }) =>
       }
 
       cleanupWebRecoveryUrl();
-      setIsPasswordRecoveryFlow(true);
+      if (isRecoveryLink) {
+        setIsPasswordRecoveryFlow(true);
+      }
       setSession(data.session);
       return data.session;
     })();
@@ -219,7 +237,10 @@ export const AuthProvider: React.FC<React.PropsWithChildren> = ({ children }) =>
       return;
     }
 
+    const userIsAdmin = await AdminService.isCurrentUserAdmin(user.email).catch(() => false);
+
     const remoteManualApproval =
+      userIsAdmin ||
       Boolean(remoteProfile?.verifiedCrew || remoteProfile?.verifiedMarketplace) ||
       (effectiveProfile.verifiedCrew &&
         effectiveProfile.verificationMethod === CrewVerificationMethod.MANUAL_REVIEW);
@@ -251,8 +272,13 @@ export const AuthProvider: React.FC<React.PropsWithChildren> = ({ children }) =>
       ? CrewVerificationMethod.AIRLINE_EMAIL
       : CrewVerificationMethod.MANUAL_REVIEW;
 
+    const nextFullName =
+      (effectiveProfile.fullName || '').trim() ||
+      String(user.user_metadata?.full_name || user.user_metadata?.name || '').trim();
+
     await ProfileRemoteService.saveProfile(user.id, {
       ...effectiveProfile,
+      fullName: nextFullName,
       workEmail: verification.normalizedEmail,
       verificationAirline: verification.airlineName ?? effectiveProfile.verificationAirline,
       verificationStatus: nextStatus,
@@ -267,6 +293,7 @@ export const AuthProvider: React.FC<React.PropsWithChildren> = ({ children }) =>
 
     mergeProfile({
       ...(remoteProfile || {}),
+      fullName: nextFullName,
       workEmail: verification.normalizedEmail,
       verificationAirline: verification.airlineName ?? effectiveProfile.verificationAirline,
       verificationStatus: nextStatus,
@@ -405,14 +432,33 @@ export const AuthProvider: React.FC<React.PropsWithChildren> = ({ children }) =>
     });
   }, [isProfileReady, session?.user?.id, session?.user?.email, session?.user?.email_confirmed_at]);
 
-  const signUpWithWorkEmail = async ({ email, password }: { email: string; password: string }) => {
+  const signUpWithWorkEmail = async ({
+    email,
+    password,
+    fullName,
+    roleLabel,
+    airline,
+    baseAirport,
+  }: {
+    email: string;
+    password: string;
+    fullName?: string;
+    roleLabel?: string;
+    airline?: string;
+    baseAirport?: string;
+  }) => {
     setIsSubmitting(true);
 
     try {
+      const effectiveRole = roleLabel || profile.roleLabel || 'Flight Attendant';
+      const effectiveAirline = airline || profile.airline;
+      const effectiveBase = baseAirport || profile.baseAirport;
+      const trimmedName = (fullName ?? profile.fullName ?? '').trim();
+
       const verification = await CrewVerificationService.checkAirlineEmail(
         email,
-        profile.roleLabel,
-        profile.airline
+        effectiveRole,
+        effectiveAirline
       );
 
       if (!verification.matched) {
@@ -427,9 +473,10 @@ export const AuthProvider: React.FC<React.PropsWithChildren> = ({ children }) =>
         options: {
           emailRedirectTo: EMAIL_REDIRECT_TO,
           data: {
-            role_label: profile.roleLabel,
-            airline: verification.airlineName || profile.airline,
-            base_airport: profile.baseAirport,
+            full_name: trimmedName || undefined,
+            role_label: effectiveRole,
+            airline: verification.airlineName || effectiveAirline,
+            base_airport: effectiveBase,
           },
         },
       });
@@ -439,14 +486,49 @@ export const AuthProvider: React.FC<React.PropsWithChildren> = ({ children }) =>
       }
 
       mergeProfile({
+        fullName: trimmedName || profile.fullName,
+        roleLabel: effectiveRole,
+        baseAirport: effectiveBase,
         workEmail: verification.normalizedEmail,
         verificationAirline: verification.airlineName,
         verificationStatus: CrewVerificationStatus.PENDING_EMAIL,
         verificationMethod: CrewVerificationMethod.AIRLINE_EMAIL,
         verifiedCrew: false,
         verifiedMarketplace: false,
-        airline: verification.airlineName || profile.airline,
+        airline: verification.airlineName || effectiveAirline,
       });
+
+      return {
+        airlineName: verification.airlineName,
+        normalizedEmail: verification.normalizedEmail,
+      };
+    } catch (error) {
+      throw normalizeAuthError(error);
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const resendVerificationEmail = async (email: string) => {
+    setIsSubmitting(true);
+
+    try {
+      const normalized = email.trim().toLowerCase();
+      if (!normalized || !normalized.includes('@')) {
+        throw new Error('Enter your airline work email address first.');
+      }
+
+      const { error } = await supabase.auth.resend({
+        type: 'signup',
+        email: normalized,
+        options: {
+          emailRedirectTo: EMAIL_REDIRECT_TO,
+        },
+      });
+
+      if (error) {
+        throw error;
+      }
     } catch (error) {
       throw normalizeAuthError(error);
     } finally {
@@ -522,6 +604,9 @@ export const AuthProvider: React.FC<React.PropsWithChildren> = ({ children }) =>
     setIsSubmitting(true);
 
     try {
+      if (session?.user?.id) {
+        await CrewPresenceService.clearPresence(session.user.id);
+      }
       const { error } = await supabase.auth.signOut();
 
       if (error) {
@@ -549,6 +634,7 @@ export const AuthProvider: React.FC<React.PropsWithChildren> = ({ children }) =>
     try {
       const currentUserId = session?.user?.id;
       if (currentUserId) {
+        await CrewPresenceService.clearPresence(currentUserId);
         await ProfileRemoteService.deleteAccount(currentUserId);
       }
       await supabase.auth.signOut();
@@ -579,6 +665,7 @@ export const AuthProvider: React.FC<React.PropsWithChildren> = ({ children }) =>
       isAdmin,
       isPasswordRecoveryFlow,
       signUpWithWorkEmail,
+      resendVerificationEmail,
       signInWithWorkEmail,
       sendPasswordRecoveryEmail,
       updatePassword,

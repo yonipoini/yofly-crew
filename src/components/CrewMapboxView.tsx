@@ -1,5 +1,5 @@
 import React, { useMemo, useEffect, useRef, useState } from 'react';
-import { Platform, StyleSheet, View, TouchableOpacity, Text } from 'react-native';
+import { Image, Platform, StyleSheet, View, TouchableOpacity, Text } from 'react-native';
 import Mapbox from '@rnmapbox/maps';
 import { BlurView } from 'expo-blur';
 import { Ionicons } from '@expo/vector-icons';
@@ -8,6 +8,19 @@ import { CrewLocation, Coordinates, LocationType } from '../types/locations';
 import { Alert } from '../types/alerts';
 import { runtimeConfig } from '../config/runtime';
 import { AirportTransitRoute, isUtilityNavigationSpot } from '../data/airportHubLayouts';
+import { PublicCrewMember } from '../services/CrewPresenceService';
+
+const getCrewInitials = (name?: string) => {
+  const parts = (name || '').trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return 'YC';
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
+};
+
+const getCrewFirstName = (name?: string) => {
+  const clean = (name || '').trim().replace(/^(capt\.?|captain|f\/?o\.?|first officer|purser|fa)\s+/i, '');
+  return clean.split(/\s+/)[0] || 'Crew';
+};
 
 // Set Mapbox access token dynamically from validated environment config
 const mapboxToken = runtimeConfig.mapboxAccessToken;
@@ -130,6 +143,9 @@ interface CrewMapboxViewProps {
   tempAlertCoordinate?: Coordinates | null;
   onTempAlertCoordinateChange?: (coordinate: Coordinates) => void;
   onAlertPress?: (alert: Alert) => void;
+  publicCrewMembers?: PublicCrewMember[];
+  onPublicCrewPress?: (member: PublicCrewMember) => void;
+  isPublicOnMap?: boolean;
   activeAirportCode: string;
 }
 
@@ -159,6 +175,9 @@ export const CrewMapboxView = React.memo(function CrewMapboxView({
   tempAlertCoordinate = null,
   onTempAlertCoordinateChange,
   onAlertPress,
+  publicCrewMembers = [],
+  onPublicCrewPress,
+  isPublicOnMap = false,
   activeAirportCode,
 }: CrewMapboxViewProps) {
   const styles = useMemo(() => createStyles(theme, isDark), [theme, isDark]);
@@ -916,32 +935,100 @@ export const CrewMapboxView = React.memo(function CrewMapboxView({
           config={basemapStyleConfig}
         />
 
-        {/* User Location Dot via MarkerView to enable pressing/calling out profile page */}
+        {/* User Location Mini Avatar / Dot via MarkerView */}
         {userLocation && (
           <Mapbox.MarkerView
             id="user-location-marker"
             coordinate={[userLocation.longitude, userLocation.latitude]}
           >
             <TouchableOpacity
-              activeOpacity={0.8}
+              activeOpacity={0.82}
               onPress={onMePress}
               style={styles.mapboxMeMarkerWrap}
             >
               <View style={styles.meMarkerLabel}>
                 <Text style={styles.meMarkerLabelText} numberOfLines={1}>
-                  {userProfile?.fullName || 'Me'}
+                  {firstName || 'Me'}
                 </Text>
-                <Text style={styles.meMarkerLabelSubtext} numberOfLines={1}>
-                  {userProfile?.roleLabel 
-                    ? `${userProfile.roleLabel}${userProfile.airline ? ` · ${userProfile.airline}` : ''}`
-                    : 'Tap to view'}
+                <Text
+                  style={[
+                    styles.meMarkerLabelSubtext,
+                    isPublicOnMap && { color: '#10B981' },
+                  ]}
+                  numberOfLines={1}
+                >
+                  {isPublicOnMap ? '● Public on Map' : '🔒 Private'}
                 </Text>
               </View>
-              <View style={styles.meMarkerPulseHalo} />
-              <View style={styles.meMarkerBlueDot} />
+              <View
+                style={[
+                  styles.meMarkerPulseHalo,
+                  isPublicOnMap && { backgroundColor: 'rgba(16, 185, 129, 0.32)' },
+                ]}
+              />
+              {userProfile?.avatarUri ? (
+                <Image
+                  source={{ uri: userProfile.avatarUri }}
+                  style={[
+                    styles.meMiniAvatar,
+                    { borderColor: isPublicOnMap ? '#10B981' : '#007AFF' },
+                  ]}
+                />
+              ) : (
+                <View
+                  style={[
+                    styles.meMarkerBlueDot,
+                    isPublicOnMap && { backgroundColor: '#10B981' },
+                  ]}
+                />
+              )}
             </TouchableOpacity>
           </Mapbox.MarkerView>
         )}
+
+        {/* Opt-In Public Crew Members (Mini Avatars for Mingle) */}
+        {publicCrewMembers
+          .filter(
+            (member) =>
+              typeof member.latitude === 'number' &&
+              typeof member.longitude === 'number' &&
+              Number.isFinite(member.latitude) &&
+              Number.isFinite(member.longitude)
+          )
+          .map((member) => (
+            <Mapbox.MarkerView
+              key={`crew-member-${member.userId}`}
+              id={`crew-member-${member.userId}`}
+              coordinate={[member.longitude, member.latitude]}
+            >
+              <TouchableOpacity
+                activeOpacity={0.82}
+                onPress={() => {
+                  lastMarkerSelectedTime.current = Date.now();
+                  onPublicCrewPress?.(member);
+                }}
+                style={styles.publicCrewWrap}
+              >
+                <View style={styles.publicCrewAvatarRing}>
+                  {member.avatarUri ? (
+                    <Image source={{ uri: member.avatarUri }} style={styles.publicCrewAvatarImg} />
+                  ) : (
+                    <View style={styles.publicCrewAvatarFallback}>
+                      <Text style={styles.publicCrewAvatarInitials}>
+                        {getCrewInitials(member.fullName)}
+                      </Text>
+                    </View>
+                  )}
+                  <View style={styles.publicCrewOnlinePip} />
+                </View>
+                <View style={styles.publicCrewTag}>
+                  <Text style={styles.publicCrewTagName} numberOfLines={1}>
+                    {getCrewFirstName(member.fullName)}
+                  </Text>
+                </View>
+              </TouchableOpacity>
+            </Mapbox.MarkerView>
+          ))}
 
         {/* Route directions path */}
         {routeGeoJSON && (
@@ -1316,6 +1403,77 @@ const createStyles = (theme: AppTheme, isDark: boolean) =>
       shadowOpacity: 0.3,
       shadowRadius: 2,
       elevation: 4,
+    },
+    meMiniAvatar: {
+      width: 30,
+      height: 30,
+      borderRadius: 15,
+      borderWidth: 2.5,
+      borderColor: '#007AFF',
+      backgroundColor: '#0B1220',
+    },
+    publicCrewWrap: {
+      width: 84,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    publicCrewAvatarRing: {
+      width: 38,
+      height: 38,
+      borderRadius: 19,
+      padding: 2,
+      backgroundColor: '#10B981',
+      alignItems: 'center',
+      justifyContent: 'center',
+      shadowColor: '#10B981',
+      shadowOffset: { width: 0, height: 3 },
+      shadowOpacity: 0.45,
+      shadowRadius: 6,
+      elevation: 6,
+    },
+    publicCrewAvatarImg: {
+      width: 34,
+      height: 34,
+      borderRadius: 17,
+      backgroundColor: '#111827',
+    },
+    publicCrewAvatarFallback: {
+      width: 34,
+      height: 34,
+      borderRadius: 17,
+      backgroundColor: '#1E1B4B',
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    publicCrewAvatarInitials: {
+      color: '#FFFFFF',
+      fontSize: 12,
+      fontWeight: '900',
+    },
+    publicCrewOnlinePip: {
+      position: 'absolute',
+      right: -1,
+      bottom: -1,
+      width: 11,
+      height: 11,
+      borderRadius: 5.5,
+      backgroundColor: '#10B981',
+      borderWidth: 2,
+      borderColor: '#06070B',
+    },
+    publicCrewTag: {
+      marginTop: 2,
+      paddingHorizontal: 7,
+      paddingVertical: 2,
+      borderRadius: 999,
+      backgroundColor: 'rgba(6, 10, 18, 0.88)',
+      borderWidth: 1,
+      borderColor: 'rgba(16, 185, 129, 0.45)',
+    },
+    publicCrewTagName: {
+      color: '#FFFFFF',
+      fontSize: 9.5,
+      fontWeight: '800',
     },
     meMarkerLabel: {
       position: 'absolute',

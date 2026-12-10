@@ -26,6 +26,7 @@ import { CrewVerificationStatus } from '../src/types/verification';
 import { AirportSearchService } from '../src/services/AirportSearchService';
 import { AppSyncService } from '../src/services/AppSyncService';
 import { ProfileMediaService } from '../src/services/ProfileMediaService';
+import { CrewPresenceService } from '../src/services/CrewPresenceService';
 import { NotificationService } from '../src/services/NotificationService';
 import { SubscriptionService } from '../src/services/SubscriptionService';
 import { getEmergencyContactCountLabel, getPrimaryEmergencyPhone, normalizeEmergencyContacts } from '../src/utils/beaconSOS';
@@ -592,6 +593,9 @@ export default function SettingsScreen() {
       applyConfirmedProfileState(localDraft, null, resolvedBaseAirport.code);
       if (user?.id) {
         await NotificationService.syncExistingSubscription(user.id, localDraft);
+        if (!localDraft.preferences.visibleOnCrewMap) {
+          await CrewPresenceService.clearPresence(user.id);
+        }
       }
       AppSyncService.emit('profile');
       SOSManager.setContacts(localDraft.emergencyContacts);
@@ -1173,8 +1177,10 @@ export default function SettingsScreen() {
 
           <View style={styles.settingRow}>
             <View style={styles.settingTextWrap}>
-              <Text style={styles.settingLabel}>Visible on crew map</Text>
-              <Text style={styles.settingHint}>Let nearby crew see that you are in the area.</Text>
+              <Text style={styles.settingLabel}>Public on crew map</Text>
+              <Text style={styles.settingHint}>
+                Private by default. Turn on to show your mini avatar on the map so nearby crew can mingle.
+              </Text>
             </View>
             <Switch
               value={draft.preferences.visibleOnCrewMap}
