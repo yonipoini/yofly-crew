@@ -1,6 +1,7 @@
 import { supabase } from '../lib/supabase';
 import { CreateCommunityPostInput, Post, PostCategory, PostComment } from '../types/community';
 import { CrewAccessService } from './CrewAccessService';
+import { ChatMediaService } from './ChatMediaService';
 
 type PostRow = {
   id: string;
@@ -57,6 +58,10 @@ const mapPostRow = (
   postScope: row.post_scope || undefined,
   title: row.title,
   content: row.content,
+  imageUrl:
+    typeof row.metadata?.imageUrl === 'string' && row.metadata.imageUrl.trim().length > 0
+      ? row.metadata.imageUrl
+      : undefined,
   authorId: row.author_id,
   authorName: row.is_anonymous ? 'Anonymous Crew' : row.profiles?.full_name || 'Crew Member',
   authorRole: row.is_anonymous ? 'GROUND' : normalizeRole(row.profiles?.role),
@@ -158,7 +163,12 @@ export const CommunityService = {
       return [];
     }
 
-    return ((data || []) as PostRow[]).map((row) => mapPostRow(row, viewerState));
+    const posts = ((data || []) as PostRow[]).map((row) => mapPostRow(row, viewerState));
+    return Promise.all(
+      posts.map(async (p) =>
+        p.imageUrl ? { ...p, imageUrl: await ChatMediaService.resolveAttachmentUrl(p.imageUrl) } : p
+      )
+    );
   },
 
   async getPostById(postId: string, userId?: string): Promise<Post | null> {
@@ -189,7 +199,11 @@ export const CommunityService = {
       return null;
     }
 
-    return mapPostRow(data as PostRow, viewerState);
+    const mapped = mapPostRow(data as PostRow, viewerState);
+    if (mapped.imageUrl) {
+      mapped.imageUrl = await ChatMediaService.resolveAttachmentUrl(mapped.imageUrl);
+    }
+    return mapped;
   },
 
   async getComments(postId: string): Promise<PostComment[]> {
@@ -261,6 +275,7 @@ export const CommunityService = {
       metadata: {
         source: 'crew-community',
         createdVia: 'mobile-composer',
+        ...(post.imageUrl ? { imageUrl: post.imageUrl } : {}),
       },
     };
 
@@ -289,10 +304,14 @@ export const CommunityService = {
 
     if (error) throw error;
 
-    return mapPostRow(data as PostRow, {
+    const mapped = mapPostRow(data as PostRow, {
       upvotedPostIds: new Set<string>(),
       savedPostIds: new Set<string>(),
     });
+    if (mapped.imageUrl) {
+      mapped.imageUrl = await ChatMediaService.resolveAttachmentUrl(mapped.imageUrl);
+    }
+    return mapped;
   },
 
   async createComment(postId: string, content: string): Promise<PostComment> {

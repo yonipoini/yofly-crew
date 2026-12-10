@@ -204,7 +204,7 @@ export const CreatePostModal: React.FC<CreatePostModalProps> = ({
 
             <TextInput
               style={styles.titleInput}
-              placeholder="Post title"
+              placeholder={isVentPost ? 'Headline (e.g. "4-hour rolling delay at MCO...")' : 'Post title'}
               placeholderTextColor={theme.colors.textMuted}
               value={title}
               onChangeText={setTitle}
@@ -212,41 +212,44 @@ export const CreatePostModal: React.FC<CreatePostModalProps> = ({
 
             <TextInput
               style={styles.contentInput}
-              placeholder="Share the useful details crew will search for later..."
+              placeholder={
+                isVentPost
+                  ? 'Let it out — anonymous crew who live the line get it...'
+                  : 'Share the useful details crew will search for later...'
+              }
               placeholderTextColor={theme.colors.textMuted}
               multiline
               value={content}
               onChangeText={setContent}
             />
 
-            {!isVentPost && (
-              <>
-                <Text style={styles.label}>Organize this post</Text>
-                <TextInput
-                  style={styles.airportInput}
-                  placeholder="Airport or base tag, like JFK, LAX, DFW"
-                  placeholderTextColor={theme.colors.textMuted}
-                  value={airportTag}
-                  onChangeText={setAirportTag}
-                  autoCapitalize="characters"
-                  autoCorrect={false}
-                />
-                <View style={styles.topicGrid}>
-                  {['Crash Pads', 'Reserve', 'Commuting', 'Hotels', 'Parking', 'Training', 'Deals', 'Safety'].map((tag) => {
-                    const active = topicTags.includes(tag);
-                    return (
-                      <TouchableOpacity
-                        key={tag}
-                        style={[styles.topicChip, active && styles.topicChipActive]}
-                        onPress={() => toggleTopicTag(tag)}
-                      >
-                        <Text style={[styles.topicChipText, active && styles.topicChipTextActive]}>{tag}</Text>
-                      </TouchableOpacity>
-                    );
-                  })}
-                </View>
-              </>
-            )}
+            <Text style={styles.label}>{isVentPost ? 'Tag your vent (optional)' : 'Organize this post'}</Text>
+            <TextInput
+              style={styles.airportInput}
+              placeholder="Airport or base tag, like MCO, FLL, JFK, LAX"
+              placeholderTextColor={theme.colors.textMuted}
+              value={airportTag}
+              onChangeText={setAirportTag}
+              autoCapitalize="characters"
+              autoCorrect={false}
+            />
+            <View style={styles.topicGrid}>
+              {(isVentPost
+                ? ['Delays', 'Scheduling', 'Reserve', 'Passengers', 'Hotels', 'Catering', 'Commuting', 'Gate Ops']
+                : ['Crash Pads', 'Reserve', 'Commuting', 'Hotels', 'Parking', 'Training', 'Deals', 'Safety']
+              ).map((tag) => {
+                const active = topicTags.includes(tag);
+                return (
+                  <TouchableOpacity
+                    key={tag}
+                    style={[styles.topicChip, active && styles.topicChipActive]}
+                    onPress={() => toggleTopicTag(tag)}
+                  >
+                    <Text style={[styles.topicChipText, active && styles.topicChipTextActive]}>{tag}</Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
 
             <View style={styles.settingRow}>
               <View style={styles.settingInfo}>

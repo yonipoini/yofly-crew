@@ -36,6 +36,7 @@ export interface CreateCommunityPostInput {
   airportCode?: string;
   topicTags?: string[];
   postScope?: 'GLOBAL' | 'LOCAL' | 'BASE' | 'TRIP';
+  imageUrl?: string;
 }
 
 export interface PostComment {

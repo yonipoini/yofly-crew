@@ -224,11 +224,11 @@ export const PostCard: React.FC<PostCardProps> = ({
         </View>
       ) : null}
 
-      {post.imageUrl && (
+      {post.imageUrl ? (
         <View style={styles.imagePlaceholder}>
-           <Ionicons name="image-outline" size={32} color={theme.colors.border} />
+          <Image source={{ uri: post.imageUrl }} style={styles.postImage} resizeMode="cover" />
         </View>
-      )}
+      ) : null}
 
       <View style={styles.footer}>
         <View style={styles.interactionRow}>
@@ -246,12 +246,10 @@ export const PostCard: React.FC<PostCardProps> = ({
             </Text>
           </TouchableOpacity>
 
-          {post.category !== PostCategory.VENT && (
-            <TouchableOpacity style={styles.interactionBtn}>
-              <Ionicons name="chatbubble-outline" size={18} color={theme.colors.textMuted} />
-              <Text style={styles.interactionText}>{post.commentCount}</Text>
-            </TouchableOpacity>
-          )}
+          <TouchableOpacity style={styles.interactionBtn} onPress={onPress}>
+            <Ionicons name="chatbubble-outline" size={18} color={theme.colors.textMuted} />
+            <Text style={styles.interactionText}>{post.commentCount}</Text>
+          </TouchableOpacity>
         </View>
 
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
@@ -357,12 +355,16 @@ const createStyles = (theme: AppTheme) => StyleSheet.create({
     marginBottom: theme.spacing.md,
   },
   imagePlaceholder: {
-    height: 180,
+    width: '100%',
+    aspectRatio: 16 / 10,
     backgroundColor: theme.colors.surface,
     borderRadius: theme.roundness.md,
     marginBottom: theme.spacing.md,
-    justifyContent: 'center',
-    alignItems: 'center',
+    overflow: 'hidden',
+  },
+  postImage: {
+    width: '100%',
+    height: '100%',
   },
   knowledgeRow: {
     flexDirection: 'row',
