@@ -3663,7 +3663,7 @@ export default function MapScreen() {
           );
         })()
       ) : !isDirectoryExpanded ? (
-        <View style={[styles.mapTopDock, { top: hubTop }]}>
+        <View style={[styles.mapTopDock, { top: hubTop }]} pointerEvents="box-none">
           <TouchableOpacity
             style={styles.hubSummaryButton}
             activeOpacity={0.86}
@@ -3973,6 +3973,7 @@ export default function MapScreen() {
 
           {recenterTarget && !isUtilityPanelVisible && !isNavigating && (
         <View
+          pointerEvents="box-none"
           style={[
             styles.mapActionStack,
             { bottom: actionBottom },
@@ -4406,7 +4407,7 @@ export default function MapScreen() {
       {displayMode === 'AIRPORT' && (
         activeHubLayout ? (
           <>
-            <View style={[styles.indoorSelectorPillContainer, { top: hubTop + 60 }]}>
+            <View style={[styles.indoorSelectorPillContainer, { top: hubTop + 60 }]} pointerEvents="box-none">
               <TouchableOpacity
                 style={styles.indoorSelectorPill}
                 activeOpacity={0.82}
@@ -4755,7 +4756,7 @@ export default function MapScreen() {
       )}
 
       {!isNavigating && !selectedLocation && !isUtilityPanelVisible && (displayMode !== 'AIRPORT' || isMapboxActive) && (
-        <View style={[styles.floatingBottomControls, { bottom: keyboardHeight > 0 ? keyboardHeight + 8 : tabBarHeight + 16 }]}>
+        <View style={[styles.floatingBottomControls, { bottom: keyboardHeight > 0 ? keyboardHeight + 8 : tabBarHeight + 16 }]} pointerEvents="box-none">
           {directorySearchQuery.trim().length > 0 && (
             <View style={styles.floatingSearchResultsContainer}>
               <ScrollView style={{ maxHeight: 200 }} keyboardShouldPersistTaps="handled">

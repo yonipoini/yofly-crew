@@ -10,6 +10,7 @@ import { clamp, getConnectorStyle, createStyles as createSharedStyles, AirportBl
 import { CrewAirportSvgMap } from './CrewAirportSvgMap';
 import { runtimeConfig } from '../config/runtime';
 import { AirportTransitRoute } from '../data/airportHubLayouts';
+import { CrewMapboxView } from './CrewMapboxView';
 
 const getAlertIcon = (type: string): keyof typeof Ionicons.glyphMap => {
   switch (type) {
@@ -139,7 +140,6 @@ export function CrewMap({
   const useMapbox = runtimeConfig.mapboxEnabled;
 
   if (useMapbox) {
-    const { CrewMapboxView } = require('./CrewMapboxView');
     return (
       <View style={[styles.map, { width, height }]}>
         <CrewMapboxView

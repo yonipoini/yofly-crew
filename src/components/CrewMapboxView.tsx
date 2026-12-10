@@ -15,6 +15,70 @@ if (runtimeConfig.isMapboxTokenValid) {
   Mapbox.setAccessToken(mapboxToken);
 }
 
+// Stable module-level gesture config so Fabric never resets Mapbox GestureManager mid-pinch.
+// pitchEnabled is disabled because Mapbox iOS PitchGestureHandler (2-finger pan < 45deg)
+// intercepts horizontal pinch-to-zoom-out gestures; 3D/2D pitch is controlled via the 3D toggle pill.
+// simultaneousRotateAndPinchZoomEnabled stays true so a natural 1-handed pinch arc never cancels zoom.
+const MAPBOX_GESTURE_SETTINGS = {
+  pinchZoomEnabled: true,
+  pinchPanEnabled: true,
+  pinchZoomDecelerationEnabled: true,
+  doubleTapToZoomInEnabled: true,
+  doubleTouchToZoomOutEnabled: true,
+  quickZoomEnabled: true,
+  panEnabled: true,
+  pitchEnabled: false,
+  rotateEnabled: true,
+  simultaneousRotateAndPinchZoomEnabled: true,
+};
+
+const NON_POI_MAPBOX_CLASSES = new Set([
+  'country',
+  'state',
+  'settlement',
+  'settlement_subdivision',
+  'city',
+  'town',
+  'village',
+  'suburb',
+  'neighbourhood',
+  'neighborhood',
+  'water',
+  'ocean',
+  'sea',
+  'lake',
+  'river',
+  'landuse',
+  'park',
+  'grass',
+  'wood',
+  'forest',
+  'motorway',
+  'trunk',
+  'primary',
+  'secondary',
+  'tertiary',
+  'street',
+  'street_limited',
+  'service',
+  'pedestrian',
+  'path',
+  'track',
+  'runway',
+  'taxiway',
+  'apron',
+  'aerodrome',
+  'residential',
+  'commercial',
+  'industrial',
+]);
+
+const GENERIC_NON_POI_NAME_REGEX =
+  /^(?:i-?\d+|us-?\d+|sr-?\d+|fl-?\d+|hwy\s+\d+|airport|terminal|concourse|building|corridor|hallway|walkway|floor|level\s*\d*|void|area|parking|united states|florida|orlando|fort lauderdale|miami|atlanta|new york|chicago|dallas|denver|los angeles|san francisco|seattle|phoenix|charlotte|boston|las vegas|houston|newark|detroit|minneapolis|philadelphia)$/i;
+
+const ROAD_NAME_SUFFIX_REGEX =
+  /\b(?:blvd|boulevard|pkwy|parkway|expy|expressway|hwy|highway|rd|road|ave|avenue|st|street|dr|drive|ln|lane|way|cir|circle|loop|turnpike|freeway|interstate)\b\.?$/i;
+
 const getAlertIcon = (type: string): keyof typeof Ionicons.glyphMap => {
   switch (type) {
     case 'CATERING': return 'restaurant-outline';
@@ -100,9 +164,34 @@ export const CrewMapboxView = React.memo(function CrewMapboxView({
   const styles = useMemo(() => createStyles(theme, isDark), [theme, isDark]);
   const cameraRef = useRef<Mapbox.Camera>(null);
   const mapViewRef = useRef<Mapbox.MapView | null>(null);
-  const currentZoomRef = useRef(16.5);
+  const currentZoomRef = useRef(16.3);
   const isFirstRender = useRef(true);
   const [is3DMode, setIs3DMode] = useState(true);
+  const is3DModeRef = useRef(true);
+  is3DModeRef.current = is3DMode;
+
+  const initialCameraSettings = useMemo(
+    () => ({
+      zoomLevel: 16.3,
+      pitch: 42,
+      centerCoordinate: [center.longitude, center.latitude] as [number, number],
+    }),
+    // Only capture initial defaults once so Camera never resets during user pinch/pan
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    []
+  );
+
+  // Memoized StyleImport config so Mapbox Standard does NOT re-compile basemap styles on every tap/render
+  const basemapStyleConfig = useMemo(
+    () => ({
+      showIndoor: true as any,
+      theme: isDark ? 'dark' : 'light',
+      show3dObjects: true as any,
+      showPointOfInterestLabels: true as any,
+      showTransitLabels: true as any,
+    }),
+    [isDark]
+  );
 
   const firstName = useMemo(() => {
     if (!userProfile?.fullName) return 'Me';
@@ -153,12 +242,12 @@ export const CrewMapboxView = React.memo(function CrewMapboxView({
       cameraRef.current.setCamera({
         centerCoordinate: [focusCoordinates.longitude, focusCoordinates.latitude],
         zoomLevel,
-        pitch: is3DMode ? 42 : 0,
+        pitch: is3DModeRef.current ? 42 : 0,
         animationDuration: isFirst ? 0 : 450,
       });
       currentZoomRef.current = zoomLevel;
     }
-  }, [focusCoordinates, focusDelta, focusRevision, is3DMode, navigationRouteGeometry]);
+  }, [focusCoordinates, focusDelta, focusRevision, navigationRouteGeometry]);
 
   const handleToggle3D = () => {
     const next3D = !is3DMode;
@@ -302,6 +391,7 @@ export const CrewMapboxView = React.memo(function CrewMapboxView({
           label: route.shortLabel,
           color: route.color,
           isRail: route.mode === 'RAIL' ? 1 : 0,
+          isYoflyTransit: 1,
         },
         geometry: {
           type: 'LineString' as const,
@@ -310,17 +400,6 @@ export const CrewMapboxView = React.memo(function CrewMapboxView({
       })),
     } as any;
   }, [transitRoutes]);
-
-  const handleTransitRouteFeaturePress = (event: any) => {
-    const feature = event?.features?.[0];
-    const routeId = feature?.properties?.id || feature?.id;
-    if (!routeId) return;
-    const matched = transitRoutes.find((r) => r.id === routeId);
-    if (matched) {
-      lastMarkerSelectedTime.current = Date.now();
-      onTransitRoutePress?.(matched);
-    }
-  };
 
   // GPU-accelerated GeoJSON layer for all floor-matched airport directory spots
   const floorSpotsGeoJSON = useMemo(() => {
@@ -344,6 +423,7 @@ export const CrewMapboxView = React.memo(function CrewMapboxView({
             color: getSpotDotColor(loc),
             isSelected: loc.id === selectedLocationId ? 1 : 0,
             isUtility: isUtil ? 1 : 0,
+            isYoflySpot: 1,
             isPrimarySpot:
               !isUtil &&
               (loc.airportCoreKind === 'SHUTTLE' ||
@@ -369,18 +449,6 @@ export const CrewMapboxView = React.memo(function CrewMapboxView({
       features: validFeatures,
     } as any;
   }, [locations, selectedLocationId, selectedTerminalZone, selectedFloorLevel]);
-
-  const handleFloorSpotPress = (event: any) => {
-    const feature = event?.features?.[0];
-    const spotId = feature?.properties?.id || feature?.id;
-    if (!spotId) return;
-
-    const matched = locations.find((loc) => loc.id === spotId);
-    if (matched) {
-      lastMarkerSelectedTime.current = Date.now();
-      onSelectLocation(matched);
-    }
-  };
 
   const handleSelectMarker = (loc: CrewLocation) => {
     lastMarkerSelectedTime.current = Date.now();
@@ -524,116 +592,182 @@ export const CrewMapboxView = React.memo(function CrewMapboxView({
 
   const handleMapPress = async (event: any) => {
     const now = Date.now();
-    if (now - lastMarkerSelectedTime.current < 110) {
+    if (now - lastMarkerSelectedTime.current < 160) {
       return;
     }
 
     const tapLng = event?.geometry?.coordinates?.[0];
     const tapLat = event?.geometry?.coordinates?.[1];
+    const x = event?.properties?.screenPointX ?? event?.properties?.x;
+    const y = event?.properties?.screenPointY ?? event?.properties?.y;
 
-    // 1. Instant synchronous nearest-spot hit-test (0ms latency, zoom-scaled so both dot & label taps land cleanly)
-    if (typeof tapLng === 'number' && typeof tapLat === 'number') {
-      const cosLat = Math.cos((tapLat * Math.PI) / 180);
-      const zoom = currentZoomRef.current || 16;
-      const tapRadiusMeters = Math.max(20, Math.min(72, 1600000 / Math.pow(2, zoom)));
-
-      let closestLoc: CrewLocation | null = null;
-      let minDistance = Infinity;
-
-      for (let i = 0; i < locations.length; i += 1) {
-        const loc = locations[i];
-        if (!loc.coordinate) continue;
-        const latDiff = (loc.coordinate.latitude - tapLat) * 111111;
-        const lngDiff = (loc.coordinate.longitude - tapLng) * 111111 * cosLat;
-        const dist = Math.hypot(latDiff, lngDiff);
-
-        if (dist < minDistance) {
-          minDistance = dist;
-          closestLoc = loc;
-        }
-      }
-
-      if (closestLoc && minDistance <= tapRadiusMeters) {
-        lastMarkerSelectedTime.current = Date.now();
-        onSelectLocation(closestLoc);
-        return;
-      }
-    }
-
-    // 2. If a bottom card is currently open and the user tapped empty map space, dismiss it instantly!
-    if (selectedLocationId) {
-      onSelectLocation(null);
+    // 0. If positioning a Crew Intel alert pin, pass every map tap straight through immediately
+    if (tempAlertCoordinate && typeof tapLng === 'number' && typeof tapLat === 'number' && onMapPress) {
+      onMapPress({ latitude: tapLat, longitude: tapLng });
       return;
     }
 
-    // 3. Otherwise, run a single lightweight 22px native query for Mapbox basemap indoor POIs
-    if (mapViewRef.current && event?.properties) {
-      const x = event.properties?.screenPointX ?? event.properties?.x;
-      const y = event.properties?.screenPointY ?? event.properties?.y;
+    const hasGeoTap = typeof tapLng === 'number' && typeof tapLat === 'number';
+    const cosLat = hasGeoTap ? Math.cos((tapLat * Math.PI) / 180) : 1;
+    const metersFromTap = (lat: number, lng: number) =>
+      hasGeoTap
+        ? Math.hypot((lat - tapLat) * 111111, (lng - tapLng) * 111111 * cosLat)
+        : 0;
 
-      if (typeof x === 'number' && typeof y === 'number') {
-        try {
-          const rect: [number, number, number, number] = [y - 22, x + 22, y + 22, x - 22];
-          const featureCollection = await mapViewRef.current.queryRenderedFeaturesInRect(
-            rect,
-            undefined,
-            undefined
-          );
+    // 1. Unified pixel-exact hit test (2 tiny parallel GPU queries, ~3ms total)
+    //    No ShapeSource onPress swallows taps on wide labels or transit lines!
+    if (mapViewRef.current && typeof x === 'number' && typeof y === 'number') {
+      try {
+        const dotRect: [number, number, number, number] = [y - 18, x - 18, y + 18, x + 18];
+        const detailRect: [number, number, number, number] = [y - 13, x - 13, y + 13, x + 13];
 
-          if (featureCollection?.features && featureCollection.features.length > 0) {
-            const candidates = featureCollection.features
-              .filter((f: any) => {
-                const name = f.properties?.name || f.properties?.name_en || f.properties?.ref;
-                if (!name) return false;
+        const [dotResult, allResult] = await Promise.all([
+          mapViewRef.current
+            .queryRenderedFeaturesInRect(dotRect, undefined, ['airportFloorSpotsCircles'])
+            .catch(() => undefined),
+          mapViewRef.current
+            .queryRenderedFeaturesInRect(detailRect, undefined, undefined)
+            .catch(() => undefined),
+        ]);
 
-                const layerId = f.layer?.id || f.properties?.layer || '';
-                const isStructural = /background|landuse|water|road|highway|building|fill|line|border|admin|contour/i.test(layerId);
-                const isTargetLayer = /poi|label|symbol|gate|indoor|shop|food|transit|station|airport|checkin|airline/i.test(layerId);
+        // Priority 1: Direct tap on one of our exact circular dots — ALWAYS pick the TRUE closest dot!
+        const dotFeatures = dotResult?.features;
+        if (Array.isArray(dotFeatures) && dotFeatures.length > 0) {
+          let bestDot: any = null;
+          let bestDist = Infinity;
+          for (let i = 0; i < dotFeatures.length; i += 1) {
+            const f: any = dotFeatures[i];
+            const coords = f?.geometry?.coordinates;
+            const d =
+              Array.isArray(coords) && coords.length >= 2
+                ? metersFromTap(coords[1], coords[0])
+                : 0;
+            if (d < bestDist) {
+              bestDist = d;
+              bestDot = f;
+            }
+          }
+          const spotId = bestDot?.properties?.id || bestDot?.id;
+          if (spotId) {
+            const matched = locations.find((loc) => loc.id === spotId);
+            if (matched) {
+              lastMarkerSelectedTime.current = Date.now();
+              onSelectLocation(matched);
+              return;
+            }
+          }
+        }
 
-                const keep = isTargetLayer || (!isStructural && f.geometry?.type === 'Point');
-                if (!keep) return false;
+        const renderedFeatures = Array.isArray(allResult?.features) ? allResult.features : [];
 
-                return matchFeatureFloor(f, selectedFloorLevel);
-              })
-              .map((f: any) => {
-                let featLng = tapLng;
-                let featLat = tapLat;
-                if (f.geometry?.type === 'Point' && f.geometry?.coordinates?.length === 2) {
-                  featLng = f.geometry.coordinates[0];
-                  featLat = f.geometry.coordinates[1];
-                }
-                const dist = Math.pow(featLng - tapLng, 2) + Math.pow(featLat - tapLat, 2);
-                return { feature: f, distance: dist, lat: featLat, lng: featLng };
-              })
-              .sort((a, b) => a.distance - b.distance);
+        // Priority 2: Mapbox's own natural built-in POI markers & indoor shop/gate labels directly under the finger
+        if (renderedFeatures.length > 0) {
+          const naturalCandidates = renderedFeatures
+            .filter((f: any) => {
+              const props = f?.properties || {};
+              // Exclude our own YoFly layers (RNMBX strips f.layer on iOS toJSON, so use our stamped flags)
+              if (props.isYoflySpot === 1 || props.isYoflyTransit === 1) return false;
+              const layerId = String(f.layer?.id || props.layer || '');
+              if (
+                layerId.startsWith('airportFloorSpots') ||
+                layerId.startsWith('airportTransitRoutes') ||
+                layerId === 'routeLine'
+              ) {
+                return false;
+              }
 
-            if (candidates.length > 0) {
-              const bestCandidate = candidates[0];
-              const selectedFeature = bestCandidate.feature;
-              const name = selectedFeature.properties?.name || selectedFeature.properties?.name_en || selectedFeature.properties?.ref || 'Map Spot';
-              const category = selectedFeature.properties?.category || selectedFeature.properties?.type || 'Spot';
-              const poiLat = bestCandidate.lat;
-              const poiLng = bestCandidate.lng;
+              const geomType = f?.geometry?.type;
+              if (geomType === 'LineString' || geomType === 'MultiLineString') return false;
 
+              const rawName = String(props.name || props.name_en || props.ref || '').trim();
+              if (rawName.length < 2) return false;
+              if (
+                GENERIC_NON_POI_NAME_REGEX.test(rawName) ||
+                rawName.toUpperCase() === activeAirportCode.toUpperCase() ||
+                rawName.toLowerCase().includes('international airport')
+              ) {
+                return false;
+              }
+
+              const cls = String(props.class || props.type || '').toLowerCase();
+              if (NON_POI_MAPBOX_CLASSES.has(cls)) return false;
+
+              const hasPoiMeta = Boolean(
+                props.maki ||
+                  props.category ||
+                  props.category_en ||
+                  props.brand ||
+                  props.group ||
+                  props.poi_category
+              );
+              if (ROAD_NAME_SUFFIX_REGEX.test(rawName) && !hasPoiMeta) return false;
+
+              if (geomType === 'Polygon' || geomType === 'MultiPolygon') {
+                const isIndoorPoi =
+                  hasPoiMeta ||
+                  props.floor_id !== undefined ||
+                  props.indoor !== undefined ||
+                  props.level !== undefined ||
+                  /shop|food|cafe|restaurant|bar|gate|lounge|amenity|retail|unit|room|store/i.test(cls);
+                if (!isIndoorPoi) return false;
+              } else if (geomType !== 'Point') {
+                return false;
+              }
+
+              return matchFeatureFloor(f, selectedFloorLevel);
+            })
+            .map((f: any) => {
+              let featLng = tapLng;
+              let featLat = tapLat;
+              let dist = 2.5; // Indoor polygon containing tap point
+              if (
+                f.geometry?.type === 'Point' &&
+                Array.isArray(f.geometry?.coordinates) &&
+                f.geometry.coordinates.length >= 2
+              ) {
+                featLng = f.geometry.coordinates[0];
+                featLat = f.geometry.coordinates[1];
+                dist = metersFromTap(featLat, featLng);
+              }
+              return { feature: f, distance: dist, lat: featLat, lng: featLng };
+            })
+            .sort((a, b) => a.distance - b.distance);
+
+          if (naturalCandidates.length > 0) {
+            const best = naturalCandidates[0];
+            const props = best.feature.properties || {};
+            const name = String(props.name || props.name_en || props.ref || '').trim();
+            const category = String(
+              props.category_en || props.category || props.class || props.maki || props.type || 'Airport Spot'
+            );
+            const poiLat = best.lat;
+            const poiLng = best.lng;
+
+            if (name) {
+              // Enrich with our directory entry ONLY when the name genuinely matches nearby (<= 120m)
               const nameLower = name.toLowerCase();
-              const existingMatch = locations.find((loc) => {
+              const exactNameMatch = locations.find((loc) => {
                 const locNameLower = loc.name.toLowerCase();
-                if (locNameLower.includes(nameLower) || nameLower.includes(locNameLower)) return true;
-                return (
-                  Math.abs(loc.coordinate.latitude - poiLat) < 0.00015 &&
-                  Math.abs(loc.coordinate.longitude - poiLng) < 0.00015
-                );
+                const nameMatches =
+                  locNameLower === nameLower ||
+                  (nameLower.length >= 4 && locNameLower.includes(nameLower)) ||
+                  (locNameLower.length >= 4 && nameLower.includes(locNameLower));
+                if (!nameMatches || !loc.coordinate) return false;
+                return metersFromTap(loc.coordinate.latitude, loc.coordinate.longitude) <= 120;
               });
 
-              if (existingMatch) {
-                onSelectLocation(existingMatch);
+              lastMarkerSelectedTime.current = Date.now();
+              if (exactNameMatch) {
+                onSelectLocation(exactNameMatch);
                 return;
               }
 
+              // Open our full Liquid Glass Place Card (Order / Walk / Maps Info / Notes / Save) for this natural Mapbox POI!
               const poiLocation: CrewLocation = {
-                id: `tap-poi-${name.replace(/\s+/g, '-')}-${poiLat.toFixed(6)}-${poiLng.toFixed(6)}`,
+                id: `mapbox-poi-${name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}-${poiLat.toFixed(5)}-${poiLng.toFixed(5)}`,
+                airportCode: activeAirportCode,
                 name,
-                address: `${category.charAt(0).toUpperCase() + category.slice(1)} Spot`,
+                address: `${activeAirportCode} · ${category.replace(/[_-]+/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase())}`,
                 coordinate: { latitude: poiLat, longitude: poiLng },
                 type: mapPoiCategoryToType(category, name),
                 airportCore: false,
@@ -647,14 +781,85 @@ export const CrewMapboxView = React.memo(function CrewMapboxView({
               return;
             }
           }
-        } catch {
-          // Ignore transient query errors while camera is animating
+
+          // Priority 3: Direct tap on the letters of one of our own labels (capped <= 28m so wide labels never misfire)
+          const labelHits = renderedFeatures.filter((f: any) => f?.properties?.isYoflySpot === 1);
+          if (labelHits.length > 0) {
+            let bestLabel: any = null;
+            let bestDist = Infinity;
+            for (let i = 0; i < labelHits.length; i += 1) {
+              const f: any = labelHits[i];
+              const coords = f?.geometry?.coordinates;
+              const d =
+                Array.isArray(coords) && coords.length >= 2
+                  ? metersFromTap(coords[1], coords[0])
+                  : Infinity;
+              if (d < bestDist) {
+                bestDist = d;
+                bestLabel = f;
+              }
+            }
+            const spotId = bestLabel?.properties?.id || bestLabel?.id;
+            if (spotId && bestDist <= 28) {
+              const matched = locations.find((loc) => loc.id === spotId);
+              if (matched) {
+                lastMarkerSelectedTime.current = Date.now();
+                onSelectLocation(matched);
+                return;
+              }
+            }
+          }
+
+          // Priority 4: Direct tap on one of our glowing transit routes (only when no spot/POI was hit)
+          const transitHit = renderedFeatures.find((f: any) => f?.properties?.isYoflyTransit === 1);
+          if (transitHit) {
+            const routeId = transitHit?.properties?.id || transitHit?.id;
+            const matchedRoute = transitRoutes.find((r) => r.id === routeId);
+            if (matchedRoute) {
+              lastMarkerSelectedTime.current = Date.now();
+              onTransitRoutePress?.(matchedRoute);
+              return;
+            }
+          }
         }
+      } catch {
+        // Ignore transient query errors while map is animating
       }
     }
 
-    onSelectLocation(null);
-    if (typeof tapLng === 'number' && typeof tapLat === 'number' && onMapPress) {
+    // 2. Razor-tight coordinate match (<= 9-12m) ONLY for tapping directly on an encapsulated Mapbox icon
+    //    whose restaurant/shop matches our directory spot right at that exact point (never steals random neighbors!)
+    if (hasGeoTap) {
+      const zoom = currentZoomRef.current || 16;
+      const tightRadiusMeters = zoom >= 17.2 ? 8 : zoom >= 16 ? 10 : 13;
+
+      let closestLoc: CrewLocation | null = null;
+      let minDistance = Infinity;
+
+      for (let i = 0; i < locations.length; i += 1) {
+        const loc = locations[i];
+        if (!loc.coordinate) continue;
+        const dist = metersFromTap(loc.coordinate.latitude, loc.coordinate.longitude);
+        if (dist < minDistance) {
+          minDistance = dist;
+          closestLoc = loc;
+        }
+      }
+
+      if (closestLoc && minDistance <= tightRadiusMeters) {
+        lastMarkerSelectedTime.current = Date.now();
+        onSelectLocation(closestLoc);
+        return;
+      }
+    }
+
+    // 3. Empty map space tap: dismiss any open card cleanly
+    if (selectedLocationId) {
+      onSelectLocation(null);
+      return;
+    }
+
+    if (hasGeoTap && onMapPress) {
       onMapPress({ latitude: tapLat, longitude: tapLng });
     }
   };
@@ -684,9 +889,14 @@ export const CrewMapboxView = React.memo(function CrewMapboxView({
         attributionEnabled={false}
         scaleBarEnabled={false}
         compassEnabled={false}
+        zoomEnabled={true}
+        scrollEnabled={true}
+        rotateEnabled={true}
+        pitchEnabled={false}
+        gestureSettings={MAPBOX_GESTURE_SETTINGS}
         onPress={handleMapPress}
         onLongPress={handleMapLongPress}
-        onCameraChanged={(state) => {
+        onMapIdle={(state) => {
           if (state && state.properties && typeof state.properties.zoom === 'number') {
             currentZoomRef.current = state.properties.zoom;
           }
@@ -694,24 +904,16 @@ export const CrewMapboxView = React.memo(function CrewMapboxView({
       >
         <Mapbox.Camera
           ref={cameraRef}
-          defaultSettings={{
-            zoomLevel: 16.3,
-            pitch: 42,
-            centerCoordinate: [center.longitude, center.latitude],
-          }}
+          minZoomLevel={2}
+          maxZoomLevel={21}
+          defaultSettings={initialCameraSettings}
         />
 
         {/* Enable Mapbox Standard Style Indoor Airport Map Tileset */}
         <Mapbox.StyleImport
           id="basemap"
           existing={true}
-          config={{
-            showIndoor: true as any,
-            theme: isDark ? 'dark' : 'light',
-            show3dObjects: true as any,
-            showPointOfInterestLabels: true as any,
-            showTransitLabels: true as any,
-          }}
+          config={basemapStyleConfig}
         />
 
         {/* User Location Dot via MarkerView to enable pressing/calling out profile page */}
@@ -763,8 +965,6 @@ export const CrewMapboxView = React.memo(function CrewMapboxView({
           <Mapbox.ShapeSource
             id="airportTransitRoutesSource"
             shape={transitRoutesGeoJSON}
-            hitbox={{ width: 36, height: 36 }}
-            onPress={handleTransitRouteFeaturePress}
           >
             <Mapbox.LineLayer
               id="airportTransitRoutesGlow"
@@ -810,9 +1010,20 @@ export const CrewMapboxView = React.memo(function CrewMapboxView({
         <Mapbox.ShapeSource
           id="airportFloorSpotsSource"
           shape={floorSpotsGeoJSON}
-          hitbox={{ width: 46, height: 46 }}
-          onPress={handleFloorSpotPress}
         >
+          <Mapbox.CircleLayer
+            id="airportFloorSpotsSelectedHalo"
+            slot="top"
+            filter={['==', ['get', 'isSelected'], 1]}
+            style={{
+              circleColor: '#E066FF',
+              circleRadius: 18,
+              circleOpacity: 0.28,
+              circleStrokeWidth: 1.5,
+              circleStrokeColor: '#E066FF',
+              circleStrokeOpacity: 0.7,
+            }}
+          />
           <Mapbox.CircleLayer
             id="airportFloorSpotsCircles"
             slot="top"
@@ -821,18 +1032,18 @@ export const CrewMapboxView = React.memo(function CrewMapboxView({
               circleRadius: [
                 'case',
                 ['==', ['get', 'isSelected'], 1],
-                10,
+                9.5,
                 ['==', ['get', 'isUtility'], 1],
-                5.2,
+                4.8,
                 ['==', ['get', 'isPrimarySpot'], 1],
-                7.8,
-                6.2,
+                7,
+                5.8,
               ],
               circleStrokeWidth: [
                 'case',
                 ['==', ['get', 'isUtility'], 1],
-                1.4,
-                2,
+                1.2,
+                1.8,
               ],
               circleStrokeColor: '#FFFFFF',
               circleOpacity: [
@@ -915,14 +1126,9 @@ export const CrewMapboxView = React.memo(function CrewMapboxView({
           </Mapbox.MarkerView>
         )}
 
-        {/* Crew Spots & Airport Markers */}
+        {/* Custom User-Created Crew Markers Only (Selected spots use pure-GPU halo above so zero UIViews block pinch gestures) */}
         {locations.filter((loc) => {
-          const isSelected = selectedLocationId === loc.id;
-          const isCustomUserMarker = loc.source === 'crew';
-          
-          if (isSelected) return true;
-          if (!isCustomUserMarker) return false;
-          
+          if (loc.source !== 'crew') return false;
           return matchLocationFloor(loc, selectedFloorLevel);
         }).map((loc) => {
           const isSelected = selectedLocationId === loc.id;
@@ -981,7 +1187,7 @@ export const CrewMapboxView = React.memo(function CrewMapboxView({
       </View>
 
       {/* Floating Liquid Glass Camera Action Controls */}
-      <View style={styles.actionControls}>
+      <View style={styles.actionControls} pointerEvents="box-none">
         <TouchableOpacity style={styles.actionButton} onPress={handleLocateMe} activeOpacity={0.82}>
           {Platform.OS === 'ios' ? (
             <BlurView intensity={58} tint={isDark ? 'dark' : 'light'} style={StyleSheet.absoluteFill} />
