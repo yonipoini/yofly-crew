@@ -69,7 +69,7 @@ interface CrewMapboxViewProps {
   activeAirportCode: string;
 }
 
-export function CrewMapboxView({
+export const CrewMapboxView = React.memo(function CrewMapboxView({
   locations,
   alerts = [],
   theme,
@@ -523,59 +523,76 @@ export function CrewMapboxView({
   };
 
   const handleMapPress = async (event: any) => {
-    console.log('[MAP_DEBUG] handleMapPress invoked. event=', JSON.stringify(event));
     const now = Date.now();
-    if (now - lastMarkerSelectedTime.current < 300) {
-      console.log('[MAP_DEBUG] Ignored press due to marker selection debounce.');
+    if (now - lastMarkerSelectedTime.current < 110) {
       return;
     }
 
-    let didSelectPoi = false;
+    const tapLng = event?.geometry?.coordinates?.[0];
+    const tapLat = event?.geometry?.coordinates?.[1];
 
+    // 1. Instant synchronous nearest-spot hit-test (0ms latency, zoom-scaled so both dot & label taps land cleanly)
+    if (typeof tapLng === 'number' && typeof tapLat === 'number') {
+      const cosLat = Math.cos((tapLat * Math.PI) / 180);
+      const zoom = currentZoomRef.current || 16;
+      const tapRadiusMeters = Math.max(20, Math.min(72, 1600000 / Math.pow(2, zoom)));
+
+      let closestLoc: CrewLocation | null = null;
+      let minDistance = Infinity;
+
+      for (let i = 0; i < locations.length; i += 1) {
+        const loc = locations[i];
+        if (!loc.coordinate) continue;
+        const latDiff = (loc.coordinate.latitude - tapLat) * 111111;
+        const lngDiff = (loc.coordinate.longitude - tapLng) * 111111 * cosLat;
+        const dist = Math.hypot(latDiff, lngDiff);
+
+        if (dist < minDistance) {
+          minDistance = dist;
+          closestLoc = loc;
+        }
+      }
+
+      if (closestLoc && minDistance <= tapRadiusMeters) {
+        lastMarkerSelectedTime.current = Date.now();
+        onSelectLocation(closestLoc);
+        return;
+      }
+    }
+
+    // 2. If a bottom card is currently open and the user tapped empty map space, dismiss it instantly!
+    if (selectedLocationId) {
+      onSelectLocation(null);
+      return;
+    }
+
+    // 3. Otherwise, run a single lightweight 22px native query for Mapbox basemap indoor POIs
     if (mapViewRef.current && event?.properties) {
       const x = event.properties?.screenPointX ?? event.properties?.x;
       const y = event.properties?.screenPointY ?? event.properties?.y;
-      console.log('[MAP_DEBUG] Resolved screen coordinates:', { x, y });
 
       if (typeof x === 'number' && typeof y === 'number') {
         try {
-          // Use queryRenderedFeaturesInRect with a 20-pixel tolerance for touch target forgiveness
-          const rect: [number, number, number, number] = [y - 20, x + 20, y + 20, x - 20];
-          console.log('[MAP_DEBUG] Querying rect:', rect);
+          const rect: [number, number, number, number] = [y - 22, x + 22, y + 22, x - 22];
           const featureCollection = await mapViewRef.current.queryRenderedFeaturesInRect(
             rect,
             undefined,
             undefined
           );
-          console.log('[MAP_DEBUG] Features found in rect:', featureCollection?.features?.length ?? 0);
-
-          // Global Query Test: Query the entire visible map area
-          const globalCollection = await mapViewRef.current.queryRenderedFeaturesInRect(
-            [],
-            undefined,
-            undefined
-          );
-          console.log('[MAP_DEBUG] Global query features found:', globalCollection?.features?.length ?? 0);
 
           if (featureCollection?.features && featureCollection.features.length > 0) {
-            const tapLng = event.geometry?.coordinates?.[0];
-            const tapLat = event.geometry?.coordinates?.[1];
-
-            // Filter and map to identify relevant POI features
             const candidates = featureCollection.features
               .filter((f: any) => {
                 const name = f.properties?.name || f.properties?.name_en || f.properties?.ref;
                 if (!name) return false;
 
                 const layerId = f.layer?.id || f.properties?.layer || '';
-                // Exclude purely structural layers (water, roads, buildings, etc.)
                 const isStructural = /background|landuse|water|road|highway|building|fill|line|border|admin|contour/i.test(layerId);
                 const isTargetLayer = /poi|label|symbol|gate|indoor|shop|food|transit|station|airport|checkin|airline/i.test(layerId);
 
                 const keep = isTargetLayer || (!isStructural && f.geometry?.type === 'Point');
                 if (!keep) return false;
 
-                // Validate floor level matching
                 return matchFeatureFloor(f, selectedFloorLevel);
               })
               .map((f: any) => {
@@ -585,13 +602,10 @@ export function CrewMapboxView({
                   featLng = f.geometry.coordinates[0];
                   featLat = f.geometry.coordinates[1];
                 }
-                // Calculate square distance from tap point
                 const dist = Math.pow(featLng - tapLng, 2) + Math.pow(featLat - tapLat, 2);
                 return { feature: f, distance: dist, lat: featLat, lng: featLng };
               })
               .sort((a, b) => a.distance - b.distance);
-
-            console.log('[MAP_DEBUG] Filtered candidates count:', candidates.length);
 
             if (candidates.length > 0) {
               const bestCandidate = candidates[0];
@@ -600,106 +614,48 @@ export function CrewMapboxView({
               const category = selectedFeature.properties?.category || selectedFeature.properties?.type || 'Spot';
               const poiLat = bestCandidate.lat;
               const poiLng = bestCandidate.lng;
-              console.log('[MAP_DEBUG] Best candidate selected:', { name, category, poiLat, poiLng });
 
-              // Check if there is an existing matching location in our locations database list
               const nameLower = name.toLowerCase();
               const existingMatch = locations.find((loc) => {
-                // Ensure the floor level matches
-                if (!matchLocationFloor(loc, selectedFloorLevel)) return false;
-
                 const locNameLower = loc.name.toLowerCase();
-                const nameMatches = locNameLower.includes(nameLower) || nameLower.includes(locNameLower);
-                if (nameMatches) return true;
-
-                // Alternate check: check if coordinates are extremely close (within ~11 meters / 0.0001 deg)
-                const latDiff = Math.abs(loc.coordinate.latitude - poiLat);
-                const lngDiff = Math.abs(loc.coordinate.longitude - poiLng);
-                return latDiff < 0.0001 && lngDiff < 0.0001;
+                if (locNameLower.includes(nameLower) || nameLower.includes(locNameLower)) return true;
+                return (
+                  Math.abs(loc.coordinate.latitude - poiLat) < 0.00015 &&
+                  Math.abs(loc.coordinate.longitude - poiLng) < 0.00015
+                );
               });
 
               if (existingMatch) {
-                console.log('[MAP_DEBUG] Found existing match in locations list:', existingMatch.name);
                 onSelectLocation(existingMatch);
-              } else {
-                // Construct a new directory-addable POI spot
-                const poiLocation: CrewLocation = {
-                  id: `tap-poi-${name.replace(/\s+/g, '-')}-${poiLat.toFixed(6)}-${poiLng.toFixed(6)}`,
-                  name: name,
-                  address: `${category.charAt(0).toUpperCase() + category.slice(1)} Spot`,
-                  coordinate: {
-                    latitude: poiLat,
-                    longitude: poiLng,
-                  },
-                  type: mapPoiCategoryToType(category, name),
-                  airportCore: true,
-                  source: 'places',
-                  rating: 0,
-                  reviewCount: 0,
-                  isCrewFavorite: false,
-                  level: selectedFloorLevel,
-                };
-                console.log('[MAP_DEBUG] Constructed new POI location:', poiLocation);
-                onSelectLocation(poiLocation);
+                return;
               }
-              didSelectPoi = true;
+
+              const poiLocation: CrewLocation = {
+                id: `tap-poi-${name.replace(/\s+/g, '-')}-${poiLat.toFixed(6)}-${poiLng.toFixed(6)}`,
+                name,
+                address: `${category.charAt(0).toUpperCase() + category.slice(1)} Spot`,
+                coordinate: { latitude: poiLat, longitude: poiLng },
+                type: mapPoiCategoryToType(category, name),
+                airportCore: false,
+                source: 'places',
+                rating: 0,
+                reviewCount: 0,
+                isCrewFavorite: false,
+                level: selectedFloorLevel !== 'ALL' ? selectedFloorLevel : undefined,
+              };
+              onSelectLocation(poiLocation);
+              return;
             }
           }
-        } catch (err) {
-          console.warn('[MAP_DEBUG] Failed to query map features:', err);
+        } catch {
+          // Ignore transient query errors while camera is animating
         }
       }
     }
 
-    if (!didSelectPoi) {
-      // Fallback: check if the tap coordinates are close to any of our database/curated locations
-      const tapLng = event.geometry?.coordinates?.[0];
-      const tapLat = event.geometry?.coordinates?.[1];
-      
-      if (typeof tapLng === 'number' && typeof tapLat === 'number') {
-        let closestLoc: CrewLocation | null = null;
-        let minDistance = Infinity;
-        
-        for (const loc of locations) {
-          // Check if this location is relevant to the selected floor level
-          const isFloorMatch = matchLocationFloor(loc, selectedFloorLevel);
-          const isVisible = (selectedLocationId === loc.id) || isFloorMatch;
-          if (!isVisible) continue;
-
-          // Degree difference (flat-earth approximation: 1 deg lat = 111.1km, 1 deg lng = 97.7km at MCO)
-          const latDiff = (loc.coordinate.latitude - tapLat) * 111111;
-          const lngDiff = (loc.coordinate.longitude - tapLng) * 97700;
-          const dist = Math.sqrt(latDiff * latDiff + lngDiff * lngDiff); // distance in meters
-          
-          if (dist < minDistance) {
-            minDistance = dist;
-            closestLoc = loc;
-          }
-        }
-        
-        if (closestLoc) {
-          console.log('[MAP_DEBUG] Closest database location:', closestLoc.name, 'at distance (meters):', minDistance, 'coords:', closestLoc.coordinate);
-        }
-        
-        // Use 22 meters as the threshold for touch forgiveness across terminal floors
-        if (closestLoc && minDistance < 22) {
-          console.log('[MAP_DEBUG] Found close location via fallback coordinate match:', closestLoc.name, 'distance meters:', minDistance);
-          onSelectLocation(closestLoc);
-          didSelectPoi = true;
-        }
-      }
-    }
-
-    if (!didSelectPoi) {
-      console.log('[MAP_DEBUG] No POI selected. Clearing selection and triggering onMapPress for custom marker placement.');
-      onSelectLocation(null);
-      const tapLng = event.geometry?.coordinates?.[0];
-      const tapLat = event.geometry?.coordinates?.[1];
-      if (typeof tapLng === 'number' && typeof tapLat === 'number') {
-        if (onMapPress) {
-          onMapPress({ latitude: tapLat, longitude: tapLng });
-        }
-      }
+    onSelectLocation(null);
+    if (typeof tapLng === 'number' && typeof tapLat === 'number' && onMapPress) {
+      onMapPress({ latitude: tapLat, longitude: tapLng });
     }
   };
 
@@ -807,7 +763,7 @@ export function CrewMapboxView({
           <Mapbox.ShapeSource
             id="airportTransitRoutesSource"
             shape={transitRoutesGeoJSON}
-            hitbox={{ width: 28, height: 28 }}
+            hitbox={{ width: 36, height: 36 }}
             onPress={handleTransitRouteFeaturePress}
           >
             <Mapbox.LineLayer
@@ -854,7 +810,7 @@ export function CrewMapboxView({
         <Mapbox.ShapeSource
           id="airportFloorSpotsSource"
           shape={floorSpotsGeoJSON}
-          hitbox={{ width: 32, height: 32 }}
+          hitbox={{ width: 46, height: 46 }}
           onPress={handleFloorSpotPress}
         >
           <Mapbox.CircleLayer
@@ -1043,7 +999,7 @@ export function CrewMapboxView({
       </View>
     </View>
   );
-}
+});
 
 const createStyles = (theme: AppTheme, isDark: boolean) =>
   StyleSheet.create({
@@ -1182,7 +1138,7 @@ const createStyles = (theme: AppTheme, isDark: boolean) =>
     zoomControls: {
       position: 'absolute',
       left: 16,
-      top: '40%',
+      top: '27%',
       overflow: 'hidden',
       backgroundColor: isDark ? 'rgba(18, 20, 32, 0.56)' : 'rgba(255, 255, 255, 0.78)',
       borderRadius: 20,
@@ -1217,8 +1173,8 @@ const createStyles = (theme: AppTheme, isDark: boolean) =>
     actionControls: {
       position: 'absolute',
       left: 16,
-      top: '54%',
-      gap: 10,
+      top: '44%',
+      gap: 8,
       zIndex: 1000,
       alignItems: 'flex-start',
     },

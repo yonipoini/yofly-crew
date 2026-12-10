@@ -2904,8 +2904,9 @@ export default function MapScreen() {
       return;
     }
 
-    // Automatically switch SVG map terminal and floor for MCO locations
-    if (activeAirportCode === 'MCO') {
+    // Automatically switch terminal/floor for MCO ONLY when jumping from search/directory (shouldFocus),
+    // not when tapping a marker already visible on the map (prevents full GeoJSON re-filter flicker/lag).
+    if (shouldFocus && activeAirportCode === 'MCO') {
       const locZone = (location.zone || '').trim().toUpperCase();
       const locLevel = (location.level || '').trim().toUpperCase();
       const locName = (location.name || '').trim().toUpperCase();
@@ -3444,51 +3445,13 @@ export default function MapScreen() {
       return;
     }
 
-    setIsPoiLoading(true);
-    setSelectedLocation(null);
-    setIsUtilityPanelVisible(false);
-    setIsPlaceIntelModalVisible(false);
-    setIsAddPlaceModalVisible(false);
-
-    try {
-      let poiLocation = await LocationService.getGooglePlaceFromMapTap({
-        airportCode: activeAirportCode,
-        coordinate,
-      });
-
-      if (!poiLocation) {
-        poiLocation = {
-          id: `tap-${coordinate.latitude.toFixed(6)}-${coordinate.longitude.toFixed(6)}`,
-          name: 'Map Spot',
-          type: LocationType.SERVICE,
-          coordinate,
-          airportCode: activeAirportCode,
-          airportCore: false,
-          source: 'places',
-          isRouteSaved: false,
-          rating: 0,
-          reviewCount: 0,
-          isCrewFavorite: false,
-          address: `${coordinate.latitude.toFixed(5)}, ${coordinate.longitude.toFixed(5)}`,
-          level: selectedFloorLevel,
-        };
-      } else if (!poiLocation.level) {
-        poiLocation.level = selectedFloorLevel;
-      }
-
-      const annotatedPoi = await MapPlaceIntelService.annotateLocation(poiLocation);
-      
-      setLocations((current) => {
-        if (current.some((loc) => loc.id === annotatedPoi.id)) {
-          return current;
-        }
-        return [...current, annotatedPoi];
-      });
-
-      setSelectedLocation(annotatedPoi);
-    } finally {
-      setIsPoiLoading(false);
+    if (selectedLocation) {
+      setSelectedLocation(null);
+      return;
     }
+
+    // Do not spam a blank "Map Spot" card or paid Places lookups on accidental taps on empty map space
+    return;
   };
 
   const handleAddCrewInfo = async (payload: { note: string; deal?: string }) => {
@@ -4111,159 +4074,218 @@ export default function MapScreen() {
           )}
         </View>
       )}
-      {selectedLocation ? (
-        <View style={[styles.selectedLocationCard, { bottom: tabBarHeight + 16 }]}>
-          {Platform.OS === 'ios' ? (
-            <BlurView intensity={75} tint={isDark ? 'dark' : 'light'} style={StyleSheet.absoluteFill} />
-          ) : null}
-          {/* Header Row with Close button */}
-          <View style={styles.selectedCardHeader}>
-            <View style={styles.selectedCardTitleWrap}>
-              <View style={styles.selectedCardCategoryRow}>
-                <Ionicons
-                  name={
-                    selectedLocation.isCrewFavorite
-                      ? 'star'
-                      : selectedLocation.airportCoreKind === 'SECURITY'
-                      ? 'shield-checkmark'
-                      : 'location'
-                  }
-                  size={14}
-                  color={
-                    selectedLocation.isCrewFavorite
-                      ? '#FFD166'
-                      : selectedLocation.airportCoreKind === 'SECURITY'
-                      ? '#FF6B6B'
-                      : theme.colors.accent
-                  }
-                />
-                <Text style={styles.selectedCardCategory}>
-                  {getLocationTypeLabel(selectedLocation.type)}
-                </Text>
-                {selectedLocation.level ? (
-                  <Text style={styles.selectedCardLabelBadge}>
-                    Level {selectedLocation.level}
-                  </Text>
-                ) : null}
-                {selectedLocation.zone ? (
-                  <Text style={styles.selectedCardLabelBadge}>
-                    {selectedLocation.zone}
-                  </Text>
-                ) : null}
+      {selectedLocation ? (() => {
+        const isUtil = isUtilityNavigationSpot(selectedLocation);
+        const spotMeta: { label: string; icon: keyof typeof Ionicons.glyphMap; color: string } = isUtil
+          ? { label: 'Terminal Access', icon: 'swap-vertical', color: '#94A3B8' }
+          : selectedLocation.airportCoreKind === 'BAGGAGE'
+            ? { label: 'Baggage Claim', icon: 'briefcase', color: '#FB923C' }
+            : selectedLocation.airportCoreKind === 'SHUTTLE'
+              ? { label: 'Transit & Rail', icon: 'train', color: '#38BDF8' }
+              : selectedLocation.airportCoreKind === 'GROUND'
+                ? { label: 'Ground Transport', icon: 'car-sport', color: '#C084FC' }
+                : selectedLocation.airportCoreKind === 'SECURITY'
+                  ? { label: 'TSA / Security', icon: 'shield-checkmark', color: '#FF6B6B' }
+                  : selectedLocation.type === LocationType.RESTAURANT
+                    ? { label: 'Dining', icon: 'restaurant', color: '#10B981' }
+                    : selectedLocation.type === LocationType.COFFEE
+                      ? { label: 'Coffee & Bakery', icon: 'cafe', color: '#F59E0B' }
+                      : selectedLocation.type === LocationType.SHOPPING
+                        ? { label: 'Shops & Retail', icon: 'bag-handle', color: '#C084FC' }
+                        : selectedLocation.type === LocationType.LOUNGE
+                          ? { label: 'Crew Lounge', icon: 'bed', color: '#FFD166' }
+                          : { label: getLocationTypeLabel(selectedLocation.type), icon: 'location', color: theme.colors.accent };
+
+        const rawLevel = (selectedLocation.level || '').trim();
+        const levelBadge = rawLevel
+          ? /^(level|gates?|platform|tunnel|concourse|post-security)/i.test(rawLevel)
+            ? rawLevel
+            : `Level ${rawLevel}`
+          : '';
+
+        const walkInfo = (() => {
+          if (!userLocation) return null;
+          const miles = getDistanceMiles(userLocation, selectedLocation.coordinate);
+          if (miles > 4) return null;
+          const meters = Math.round(miles * 1609.34);
+          const mins = Math.max(1, Math.round(meters / 75));
+          return meters < 1000 ? `${mins} min walk · ${meters}m` : `${mins} min walk · ${miles.toFixed(1)} mi`;
+        })();
+
+        const todayHours = selectedLocation.currentOpeningHoursText?.[0] || null;
+        const infoText =
+          selectedLocation.crewTip ||
+          selectedLocation.categorySummary ||
+          selectedLocation.crewIntelSummary ||
+          '';
+
+        return (
+          <View style={[styles.selectedLocationCard, { bottom: tabBarHeight + 14 }]}>
+            {Platform.OS === 'ios' ? (
+              <BlurView intensity={78} tint={isDark ? 'dark' : 'light'} style={StyleSheet.absoluteFill} />
+            ) : null}
+            <View style={[styles.selectedCardAccentBar, { backgroundColor: spotMeta.color }]} />
+
+            {/* Header Row with Category Icon, Floor/Zone Pills & Close Button */}
+            <View style={styles.selectedCardHeader}>
+              <View style={[styles.selectedCardIconBadge, { backgroundColor: `${spotMeta.color}22`, borderColor: `${spotMeta.color}55` }]}>
+                <Ionicons name={spotMeta.icon} size={17} color={spotMeta.color} />
               </View>
-              <Text style={styles.selectedCardTitle} numberOfLines={1}>
-                {selectedLocation.name}
-              </Text>
+
+              <View style={styles.selectedCardTitleWrap}>
+                <View style={styles.selectedCardCategoryRow}>
+                  <Text style={[styles.selectedCardCategory, { color: spotMeta.color }]}>
+                    {spotMeta.label}
+                  </Text>
+                  {levelBadge ? (
+                    <Text style={styles.selectedCardLabelBadge}>{levelBadge}</Text>
+                  ) : null}
+                  {selectedLocation.zone && selectedLocation.zone !== 'ALL' ? (
+                    <Text style={styles.selectedCardLabelBadge}>{selectedLocation.zone}</Text>
+                  ) : null}
+                </View>
+                <Text style={styles.selectedCardTitle} numberOfLines={1}>
+                  {selectedLocation.name}
+                </Text>
+              </View>
+
+              <TouchableOpacity
+                style={styles.selectedCardCloseButton}
+                onPress={() => setSelectedLocation(null)}
+                hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+              >
+                <Ionicons name="close" size={18} color={theme.colors.textMuted} />
+              </TouchableOpacity>
             </View>
-            <TouchableOpacity
-              style={styles.selectedCardCloseButton}
-              onPress={() => setSelectedLocation(null)}
-            >
-              <Ionicons name="close" size={20} color={theme.colors.textMuted} />
-            </TouchableOpacity>
-          </View>
 
-          {/* Details / Rating & Address */}
-          <View style={styles.selectedCardBody}>
-            {selectedLocation.rating && selectedLocation.rating > 0 ? (
-              <View style={styles.ratingRow}>
-                <Ionicons name="star" size={13} color="#FFD166" />
-                <Text style={styles.ratingText}>
-                  {selectedLocation.rating.toFixed(1)}{' '}
-                  {selectedLocation.reviewCount ? `(${selectedLocation.reviewCount} reviews)` : ''}
-                </Text>
-              </View>
-            ) : null}
+            {/* Rich Metadata Strip: Rating, Walk Time, Price, Phone, Hours & Address */}
+            <View style={styles.selectedCardBody}>
+              <View style={styles.selectedMetaChipsRow}>
+                {selectedLocation.rating && selectedLocation.rating > 0 ? (
+                  <View style={styles.selectedMetaChip}>
+                    <Ionicons name="star" size={12} color="#FFD166" />
+                    <Text style={styles.selectedMetaChipText}>
+                      {selectedLocation.rating.toFixed(1)}
+                      {selectedLocation.reviewCount ? ` (${selectedLocation.reviewCount})` : ''}
+                    </Text>
+                  </View>
+                ) : null}
 
-            {selectedLocation.address ? (
-              <Text style={styles.selectedCardAddress} numberOfLines={1}>
-                {selectedLocation.address}
-              </Text>
-            ) : null}
+                {walkInfo ? (
+                  <View style={[styles.selectedMetaChip, styles.selectedMetaChipAccent]}>
+                    <Ionicons name="walk-outline" size={12} color={theme.colors.accent} />
+                    <Text style={[styles.selectedMetaChipText, { color: theme.colors.accent }]}>{walkInfo}</Text>
+                  </View>
+                ) : null}
 
-            {/* Crew Note or placeholder */}
-            {selectedLocation.crewTip || selectedLocation.crewIntelSummary ? (
-              <View style={styles.crewNoteBubble}>
-                <Ionicons name="chatbubble-ellipses-outline" size={14} color={theme.colors.accent} />
-                <Text style={styles.crewNoteText} numberOfLines={2}>
-                  "{selectedLocation.crewTip || selectedLocation.crewIntelSummary}"
-                </Text>
-              </View>
-            ) : (
-              <Text style={styles.noCrewNoteText} numberOfLines={1}>
-                No crew notes added yet. Be the first!
-              </Text>
-            )}
-          </View>
+                {selectedLocation.priceLevel ? (
+                  <View style={styles.selectedMetaChip}>
+                    <Text style={styles.selectedMetaChipText}>{selectedLocation.priceLevel}</Text>
+                  </View>
+                ) : null}
 
-          {/* Action Row */}
-          <View style={styles.selectedCardActions}>
-            {selectedLocation.id.startsWith('tap-') ? (
-              <>
-                <TouchableOpacity
-                  style={[styles.actionPrimaryButton, { backgroundColor: theme.colors.accent }]}
-                  onPress={() => setIsAddPlaceModalVisible(true)}
-                >
-                  <Ionicons name="add-circle-outline" size={16} color={theme.colors.background} />
-                  <Text style={styles.actionPrimaryText}>Add to Directory</Text>
-                </TouchableOpacity>
-
-                <TouchableOpacity
-                  style={styles.actionSecondaryButton}
-                  onPress={() => handleNavigationPress(selectedLocation)}
-                >
-                  <Ionicons name="navigate-outline" size={16} color={theme.colors.text} />
-                  <Text style={styles.actionSecondaryText}>Navigate</Text>
-                </TouchableOpacity>
-              </>
-            ) : (
-              <>
-                {OrderAheadService.isOrderAheadEligible(selectedLocation) ? (
+                {selectedLocation.phoneNumber ? (
                   <TouchableOpacity
-                    style={[styles.actionPrimaryButton, { backgroundColor: '#10B981' }]}
-                    onPress={() => void OrderAheadService.openOrderAhead(selectedLocation, theme)}
+                    style={styles.selectedMetaChip}
+                    onPress={() => void Linking.openURL(`tel:${selectedLocation.phoneNumber}`)}
                   >
-                    <Ionicons name="bag-handle" size={15} color="#FFFFFF" />
-                    <Text style={styles.actionPrimaryText} numberOfLines={1}>Order</Text>
+                    <Ionicons name="call-outline" size={12} color="#10B981" />
+                    <Text style={[styles.selectedMetaChipText, { color: '#10B981' }]}>Call</Text>
                   </TouchableOpacity>
                 ) : null}
+              </View>
 
-                <TouchableOpacity
-                  style={[styles.actionPrimaryButton, { backgroundColor: theme.colors.accent }]}
-                  onPress={() => {
-                    handleNavigationPress(selectedLocation);
-                  }}
-                >
-                  <Ionicons name="navigate" size={16} color={theme.colors.background} />
-                  <Text style={styles.actionPrimaryText} numberOfLines={1}>Navigate</Text>
-                </TouchableOpacity>
+              {selectedLocation.address ? (
+                <Text style={styles.selectedCardAddress} numberOfLines={1}>
+                  {selectedLocation.address}
+                  {todayHours ? ` · ${todayHours}` : ''}
+                </Text>
+              ) : null}
 
-                <TouchableOpacity
-                  style={styles.actionSecondaryButton}
-                  onPress={() => setIsPlaceIntelModalVisible(true)}
-                >
-                  <Ionicons name="create-outline" size={16} color={theme.colors.text} />
-                  <Text style={styles.actionSecondaryText} numberOfLines={1}>Notes</Text>
-                </TouchableOpacity>
+              {infoText ? (
+                <View style={styles.crewNoteBubble}>
+                  <Ionicons name="information-circle-outline" size={15} color={spotMeta.color} style={{ marginTop: 1 }} />
+                  <Text style={styles.crewNoteText} numberOfLines={3}>
+                    {infoText}
+                  </Text>
+                </View>
+              ) : null}
+            </View>
 
-                <TouchableOpacity
-                  style={[
-                    styles.actionSecondaryButton,
-                    selectedLocation.isRouteSaved && styles.actionSecondaryButtonActive
-                  ]}
-                  onPress={() => handleToggleRoute(selectedLocation)}
-                >
-                  <Ionicons
-                    name={selectedLocation.isRouteSaved ? 'bookmark' : 'bookmark-outline'}
-                    size={16}
-                    color={selectedLocation.isRouteSaved ? theme.colors.accent : theme.colors.text}
-                  />
-                </TouchableOpacity>
-              </>
-            )}
+            {/* Action Row */}
+            <View style={styles.selectedCardActions}>
+              {selectedLocation.id.startsWith('tap-') ? (
+                <>
+                  <TouchableOpacity
+                    style={[styles.actionPrimaryButton, { backgroundColor: theme.colors.accent }]}
+                    onPress={() => setIsAddPlaceModalVisible(true)}
+                  >
+                    <Ionicons name="add-circle-outline" size={16} color={theme.colors.background} />
+                    <Text style={[styles.actionPrimaryText, { color: theme.colors.background }]}>Add Spot</Text>
+                  </TouchableOpacity>
+
+                  <TouchableOpacity
+                    style={styles.actionSecondaryButton}
+                    onPress={() => handleNavigationPress(selectedLocation)}
+                  >
+                    <Ionicons name="navigate-outline" size={16} color={theme.colors.text} />
+                    <Text style={styles.actionSecondaryText}>Walk</Text>
+                  </TouchableOpacity>
+                </>
+              ) : (
+                <>
+                  {OrderAheadService.isOrderAheadEligible(selectedLocation) ? (
+                    <TouchableOpacity
+                      style={[styles.actionPrimaryButton, { backgroundColor: '#10B981' }]}
+                      onPress={() => void OrderAheadService.openOrderAhead(selectedLocation, theme)}
+                    >
+                      <Ionicons name="bag-handle" size={15} color="#FFFFFF" />
+                      <Text style={styles.actionPrimaryText} numberOfLines={1}>Order</Text>
+                    </TouchableOpacity>
+                  ) : null}
+
+                  <TouchableOpacity
+                    style={[styles.actionPrimaryButton, { backgroundColor: theme.colors.accent }]}
+                    onPress={() => handleNavigationPress(selectedLocation)}
+                  >
+                    <Ionicons name="navigate" size={15} color={theme.colors.background} />
+                    <Text style={[styles.actionPrimaryText, { color: theme.colors.background }]} numberOfLines={1}>Walk</Text>
+                  </TouchableOpacity>
+
+                  <TouchableOpacity
+                    style={[styles.actionSecondaryButton, styles.actionMapsInfoBtn]}
+                    onPress={() => openNativeMapsDirectly(selectedLocation.name, selectedLocation.coordinate)}
+                  >
+                    <Ionicons name="map-outline" size={15} color="#A5B4FC" />
+                    <Text style={[styles.actionSecondaryText, { color: '#C7D2FE' }]} numberOfLines={1}>Info</Text>
+                  </TouchableOpacity>
+
+                  <TouchableOpacity
+                    style={styles.actionIconOnlyBtn}
+                    onPress={() => setIsPlaceIntelModalVisible(true)}
+                  >
+                    <Ionicons name="create-outline" size={16} color={theme.colors.text} />
+                  </TouchableOpacity>
+
+                  <TouchableOpacity
+                    style={[
+                      styles.actionIconOnlyBtn,
+                      selectedLocation.isRouteSaved && styles.actionSecondaryButtonActive,
+                    ]}
+                    onPress={() => handleToggleRoute(selectedLocation)}
+                  >
+                    <Ionicons
+                      name={selectedLocation.isRouteSaved ? 'bookmark' : 'bookmark-outline'}
+                      size={16}
+                      color={selectedLocation.isRouteSaved ? theme.colors.accent : theme.colors.text}
+                    />
+                  </TouchableOpacity>
+                </>
+              )}
+            </View>
           </View>
-        </View>
-      ) : null}
+        );
+      })() : null}
 
       {isPoiLoading ? (
         <View style={[styles.poiLoadingBadge, { top: hubTop + 56 }]}>
@@ -6478,68 +6500,116 @@ const createStyles = (theme: AppTheme, isDark: boolean) =>
     },
     selectedLocationCard: {
       position: 'absolute',
-      left: theme.spacing.md,
-      right: theme.spacing.md,
+      left: 14,
+      right: 14,
       zIndex: 111,
       overflow: 'hidden',
       borderRadius: 24,
       borderWidth: 1,
-      borderColor: isDark ? 'rgba(255, 255, 255, 0.2)' : 'rgba(255, 255, 255, 0.9)',
-      backgroundColor: isDark ? 'rgba(18, 20, 32, 0.68)' : 'rgba(255, 255, 255, 0.86)',
-      padding: 16,
-      gap: 12,
+      borderColor: isDark ? 'rgba(255, 255, 255, 0.2)' : 'rgba(255, 255, 255, 0.92)',
+      backgroundColor: isDark ? 'rgba(16, 18, 30, 0.8)' : 'rgba(255, 255, 255, 0.92)',
+      paddingHorizontal: 15,
+      paddingTop: 15,
+      paddingBottom: 14,
+      gap: 10,
       shadowColor: '#000',
       shadowOffset: { width: 0, height: 12 },
-      shadowOpacity: 0.28,
+      shadowOpacity: 0.3,
       shadowRadius: 20,
       elevation: 8,
     },
+    selectedCardAccentBar: {
+      position: 'absolute',
+      top: 0,
+      left: 0,
+      right: 0,
+      height: 3,
+      opacity: 0.9,
+    },
     selectedCardHeader: {
       flexDirection: 'row',
-      alignItems: 'flex-start',
-      justifyContent: 'space-between',
+      alignItems: 'center',
+      gap: 10,
+    },
+    selectedCardIconBadge: {
+      width: 38,
+      height: 38,
+      borderRadius: 13,
+      borderWidth: 1,
+      alignItems: 'center',
+      justifyContent: 'center',
+      flexShrink: 0,
     },
     selectedCardTitleWrap: {
       flex: 1,
-      gap: 4,
+      gap: 3,
     },
     selectedCardCategoryRow: {
       flexDirection: 'row',
       alignItems: 'center',
-      gap: 6,
+      flexWrap: 'wrap',
+      gap: 5,
     },
     selectedCardCategory: {
       color: theme.colors.textMuted,
-      fontSize: 10,
+      fontSize: 10.5,
       fontWeight: '900',
       textTransform: 'uppercase',
-      letterSpacing: 0.6,
+      letterSpacing: 0.5,
     },
     selectedCardLabelBadge: {
-      backgroundColor: isDark ? 'rgba(255,255,255,0.1)' : 'rgba(0,0,0,0.05)',
+      backgroundColor: isDark ? 'rgba(255,255,255,0.1)' : 'rgba(15,23,42,0.06)',
       paddingHorizontal: 6,
       paddingVertical: 2,
-      borderRadius: 4,
-      fontSize: 9,
-      fontWeight: '700',
+      borderRadius: 6,
+      fontSize: 9.5,
+      fontWeight: '800',
       color: theme.colors.text,
+      overflow: 'hidden',
     },
     selectedCardTitle: {
       color: theme.colors.text,
-      fontSize: 17,
+      fontSize: 16.5,
       fontWeight: '900',
+      letterSpacing: -0.2,
     },
     selectedCardCloseButton: {
-      width: 28,
-      height: 28,
-      borderRadius: 14,
-      backgroundColor: isDark ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.04)',
+      width: 30,
+      height: 30,
+      borderRadius: 15,
+      backgroundColor: isDark ? 'rgba(255,255,255,0.1)' : 'rgba(15,23,42,0.06)',
       alignItems: 'center',
       justifyContent: 'center',
-      marginLeft: 10,
+      flexShrink: 0,
     },
     selectedCardBody: {
       gap: 6,
+    },
+    selectedMetaChipsRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      flexWrap: 'wrap',
+      gap: 6,
+    },
+    selectedMetaChip: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 4,
+      paddingHorizontal: 8,
+      paddingVertical: 3.5,
+      borderRadius: 999,
+      backgroundColor: isDark ? 'rgba(255, 255, 255, 0.07)' : 'rgba(15, 23, 42, 0.05)',
+      borderWidth: 1,
+      borderColor: isDark ? 'rgba(255, 255, 255, 0.11)' : 'rgba(15, 23, 42, 0.08)',
+    },
+    selectedMetaChipAccent: {
+      backgroundColor: 'rgba(56, 189, 248, 0.12)',
+      borderColor: 'rgba(56, 189, 248, 0.34)',
+    },
+    selectedMetaChipText: {
+      color: theme.colors.text,
+      fontSize: 11,
+      fontWeight: '800',
     },
     ratingRow: {
       flexDirection: 'row',
@@ -6554,24 +6624,25 @@ const createStyles = (theme: AppTheme, isDark: boolean) =>
     selectedCardAddress: {
       color: theme.colors.textMuted,
       fontSize: 12,
+      fontWeight: '600',
     },
     crewNoteBubble: {
       flexDirection: 'row',
       alignItems: 'flex-start',
-      gap: 8,
-      backgroundColor: isDark ? 'rgba(0, 245, 212, 0.08)' : 'rgba(0, 245, 212, 0.05)',
-      padding: 10,
-      borderRadius: theme.roundness.md,
+      gap: 7,
+      backgroundColor: isDark ? 'rgba(255, 255, 255, 0.055)' : 'rgba(15, 23, 42, 0.04)',
+      paddingHorizontal: 10,
+      paddingVertical: 8,
+      borderRadius: 12,
       borderWidth: 1,
-      borderColor: isDark ? 'rgba(0, 245, 212, 0.15)' : 'rgba(0, 245, 212, 0.1)',
-      marginTop: 4,
+      borderColor: isDark ? 'rgba(255, 255, 255, 0.1)' : 'rgba(15, 23, 42, 0.07)',
     },
     crewNoteText: {
       flex: 1,
-      color: theme.colors.text,
+      color: isDark ? 'rgba(238, 242, 252, 0.9)' : theme.colors.text,
       fontSize: 12,
-      fontStyle: 'italic',
-      lineHeight: 16,
+      fontWeight: '600',
+      lineHeight: 16.5,
     },
     noCrewNoteText: {
       color: theme.colors.textMuted,
@@ -6582,39 +6653,48 @@ const createStyles = (theme: AppTheme, isDark: boolean) =>
     selectedCardActions: {
       flexDirection: 'row',
       alignItems: 'center',
-      gap: 8,
-      marginTop: 4,
+      gap: 7,
+      marginTop: 2,
     },
     actionPrimaryButton: {
       flex: 1,
-      height: 40,
-      borderRadius: 20,
+      height: 38,
+      borderRadius: 19,
       flexDirection: 'row',
       alignItems: 'center',
       justifyContent: 'center',
-      gap: 6,
-      shadowColor: '#5856D6',
-      shadowOffset: { width: 0, height: 4 },
-      shadowOpacity: 0.2,
-      shadowRadius: 6,
-      elevation: 3,
+      gap: 5,
     },
     actionPrimaryText: {
       color: '#FFFFFF',
-      fontSize: 13,
+      fontSize: 12.5,
       fontWeight: '900',
     },
     actionSecondaryButton: {
-      height: 40,
-      borderRadius: 20,
+      height: 38,
+      borderRadius: 19,
       borderWidth: 1,
-      borderColor: theme.colors.border,
-      backgroundColor: isDark ? 'rgba(255,255,255,0.05)' : 'rgba(0,0,0,0.02)',
-      paddingHorizontal: 14,
+      borderColor: isDark ? 'rgba(255, 255, 255, 0.14)' : 'rgba(15, 23, 42, 0.1)',
+      backgroundColor: isDark ? 'rgba(255, 255, 255, 0.07)' : 'rgba(15, 23, 42, 0.04)',
+      paddingHorizontal: 12,
       flexDirection: 'row',
       alignItems: 'center',
       justifyContent: 'center',
-      gap: 6,
+      gap: 5,
+    },
+    actionMapsInfoBtn: {
+      borderColor: 'rgba(129, 140, 248, 0.45)',
+      backgroundColor: 'rgba(99, 102, 241, 0.16)',
+    },
+    actionIconOnlyBtn: {
+      width: 38,
+      height: 38,
+      borderRadius: 19,
+      borderWidth: 1,
+      borderColor: isDark ? 'rgba(255, 255, 255, 0.14)' : 'rgba(15, 23, 42, 0.1)',
+      backgroundColor: isDark ? 'rgba(255, 255, 255, 0.07)' : 'rgba(15, 23, 42, 0.04)',
+      alignItems: 'center',
+      justifyContent: 'center',
     },
     actionSecondaryText: {
       color: theme.colors.text,
