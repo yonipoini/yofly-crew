@@ -33,6 +33,12 @@ import { matchLocationQuery } from '../../src/utils/searchMatcher';
 import { useResponsiveLayout } from '../../src/hooks/useResponsiveLayout';
 import { runtimeConfig } from '../../src/config/runtime';
 import { OrderAheadService } from '../../src/services/OrderAheadService';
+import {
+  AirportTransitRoute,
+  getAirportHubLayout,
+  isAirportMapClutter,
+  normalizeAirportSpot,
+} from '../../src/data/airportHubLayouts';
 
 const { width, height } = Dimensions.get('window');
 const HUB_DELTA = {
@@ -1456,6 +1462,7 @@ export default function MapScreen() {
     return 'ALL';
   });
   const activeAirportName = getAirportDisplayName(activeAirportCode);
+  const activeHubLayout = useMemo(() => getAirportHubLayout(activeAirportCode), [activeAirportCode]);
   const activeAirportCenter = useMemo(
     () => getAirportCoordinates(activeAirportCode) || DEFAULT_CENTER,
     [activeAirportCode]
@@ -1463,58 +1470,67 @@ export default function MapScreen() {
   const recenterTarget = activeAirportCenter;
   latestAirportCode.current = activeAirportCode;
 
-  const getActiveSelectorLabel = () => {
-    const currentOptions = activeAirportCode === 'JFK' ? JFK_SELECTOR_OPTIONS : MCO_SELECTOR_OPTIONS;
-    for (const section of currentOptions) {
-      const match = section.options.find(
-        (opt) => opt.zone === selectedTerminalZone && opt.level === selectedFloorLevel
+  useEffect(() => {
+    if (activeAirportCode === 'MCO') {
+      setSelectedTerminalZone('MAIN_AB');
+      setSelectedFloorLevel('3');
+    } else if (activeAirportCode === 'JFK') {
+      setSelectedTerminalZone('T4');
+      setSelectedFloorLevel('3');
+    } else {
+      setSelectedTerminalZone('ALL');
+      setSelectedFloorLevel('ALL');
+    }
+    setSelectedDirectoryCategory('ALL');
+  }, [activeAirportCode]);
+
+  const handleTransitRoutePress = useCallback(
+    (route: AirportTransitRoute) => {
+      const scopeLabel =
+        route.securityScope === 'POST_SECURITY'
+          ? 'Post-Security (Airside)'
+          : route.securityScope === 'REGIONAL'
+            ? 'Regional Rail / Airport Connection'
+            : 'Pre-Security (Landside)';
+
+      RNAlert.alert(
+        route.name,
+        `${scopeLabel}\nFrequency: ${route.frequency}\n\n${route.summary}`,
+        [{ text: 'Got it', style: 'default' }]
       );
-      if (match) {
-        if (activeAirportCode === 'JFK') {
-          if (selectedTerminalZone.startsWith('T')) {
-            return `Terminal ${selectedTerminalZone.substring(1)} • L${selectedFloorLevel}`;
-          }
-          if (selectedTerminalZone === 'TWA') {
-            return `TWA Hotel • L${selectedFloorLevel}`;
-          }
-          if (selectedTerminalZone === 'FED_CIRCLE') {
-            return `Fed Circle • L${selectedFloorLevel}`;
-          }
-          return match.label;
-        } else {
-          if (selectedTerminalZone === 'MAIN_AB') {
-            return `A & B • L${selectedFloorLevel}`;
-          }
-          if (selectedTerminalZone.startsWith('AS')) {
-            return `Airside ${selectedTerminalZone.charAt(2)} Gates`;
-          }
-          if (selectedTerminalZone === 'MAIN_C') {
-            return `Terminal C • L${selectedFloorLevel}`;
-          }
-          if (selectedTerminalZone === 'TRAIN') {
-            return `Train • ${selectedFloorLevel === '1' ? 'Ground' : 'Platform'}`;
-          }
-          return match.label;
+    },
+    []
+  );
+
+  const getActiveSelectorLabel = () => {
+    if (selectedTerminalZone === 'ALL' && selectedFloorLevel === 'ALL') {
+      return activeHubLayout ? 'Terminals & Transit' : 'Outdoor View';
+    }
+
+    if (activeHubLayout) {
+      const matchedTerminal = activeHubLayout.terminals.find((t) => t.id === selectedTerminalZone);
+      if (matchedTerminal) {
+        if (
+          selectedFloorLevel &&
+          selectedFloorLevel !== 'ALL' &&
+          matchedTerminal.levels &&
+          matchedTerminal.levels.includes(selectedFloorLevel)
+        ) {
+          return `${matchedTerminal.shortLabel} • L${selectedFloorLevel}`;
         }
+        return matchedTerminal.shortLabel;
       }
     }
-    return 'Outdoor View';
+
+    return 'Terminals';
   };
   const getSelectorLevelsForZone = () => {
-    if (activeAirportCode === 'MCO') {
-      if (selectedTerminalZone === 'MAIN_AB') return ['4', '3', '2', '1'];
-      if (selectedTerminalZone === 'MAIN_C') return ['2', '1'];
-      return [];
+    if (activeHubLayout) {
+      const matchedTerminal = activeHubLayout.terminals.find((t) => t.id === selectedTerminalZone);
+      return matchedTerminal?.levels || [];
     }
 
-    if (activeAirportCode === 'JFK') {
-      if (selectedTerminalZone === 'T4') return ['4', '3', '2', '1'];
-      if (selectedTerminalZone.startsWith('T') && selectedTerminalZone !== 'TWA') return ['3', '2', '1'];
-      if (selectedTerminalZone === 'TWA' || selectedTerminalZone === 'FED_CIRCLE') return ['2', '1'];
-      return [];
-    }
-
-    return ['4', '3', '2', '1'];
+    return [];
   };
 
   const quickAirportCodes = useMemo(() => {
@@ -2176,28 +2192,30 @@ export default function MapScreen() {
 
   const mcoLocalLocations = useMemo(() => {
     if (activeAirportCode !== 'MCO') return [];
-    return (mcoRealPlaces as any[]).map((place): CrewLocation => ({
-      id: place.id || place.key,
-      airportCode: 'MCO',
-      name: place.name,
-      type: place.type as LocationType,
-      coordinate: {
-        latitude: place.latitude,
-        longitude: place.longitude,
-      },
-      address: place.address || '',
-      rating: place.rating,
-      reviewCount: place.review_count,
-      isCrewFavorite: place.crew_favorite,
-      source: 'airport',
-      airportCore: place.airport_core,
-      shortLabel: place.short_label,
-      level: place.level,
-      zone: place.zone,
-      x: place.x,
-      y: place.y,
-      crewTip: place.crew_note,
-    }));
+    return (mcoRealPlaces as any[]).map((place): CrewLocation =>
+      normalizeAirportSpot({
+        id: place.id || place.key,
+        airportCode: 'MCO',
+        name: place.name,
+        type: place.type as LocationType,
+        coordinate: {
+          latitude: place.latitude,
+          longitude: place.longitude,
+        },
+        address: place.address || '',
+        rating: place.rating,
+        reviewCount: place.review_count,
+        isCrewFavorite: place.crew_favorite,
+        source: 'airport',
+        airportCore: place.airport_core,
+        shortLabel: place.short_label,
+        level: place.level,
+        zone: place.zone,
+        x: place.x,
+        y: place.y,
+        crewTip: place.crew_note,
+      })
+    );
   }, [activeAirportCode]);
 
   const categoryCounts = useMemo(() => {
@@ -2525,17 +2543,38 @@ export default function MapScreen() {
       base = sortSearchResults(base, query);
     }
 
-    // 2a. Always include curated MCO local floor places in AIRPORT mode even without a search query
-    if (!query && displayMode === 'AIRPORT' && activeAirportCode === 'MCO' && mcoLocalLocations.length > 0) {
+    // 2a. Merge curated hub transit/dining spots & MCO local places in AIRPORT mode
+    if (displayMode === 'AIRPORT') {
       const existingIds = new Set(base.map((l) => l.id));
-      const merged = [...base];
-      mcoLocalLocations.forEach((loc) => {
-        if (!existingIds.has(loc.id)) {
-          existingIds.add(loc.id);
-          merged.push(loc);
-        }
-      });
+      const merged = base.map((loc) => normalizeAirportSpot(loc));
+
+      if (activeHubLayout?.curatedSpots?.length) {
+        activeHubLayout.curatedSpots.forEach((spot) => {
+          if (!existingIds.has(spot.id)) {
+            if (!query || matchLocationQuery(spot, query)) {
+              existingIds.add(spot.id);
+              merged.push(spot);
+            }
+          }
+        });
+      }
+
+      if (!query && activeAirportCode === 'MCO' && mcoLocalLocations.length > 0) {
+        mcoLocalLocations.forEach((loc) => {
+          if (!existingIds.has(loc.id)) {
+            existingIds.add(loc.id);
+            merged.push(loc);
+          }
+        });
+      }
+
       base = merged;
+    }
+
+    // 2a-clean. Strip non-business infrastructure clutter (Defibrillators, Wall Art, Elevators,
+    // Bag Claim 1-32, Airline Counters) during normal map browsing so real restaurants & transit shine.
+    if (!query) {
+      base = base.filter((location) => !isAirportMapClutter(location));
     }
 
     // 2b. Filter by selected terminal zone and floor level concurrently (only when not searching or category filtering)
@@ -2548,13 +2587,28 @@ export default function MapScreen() {
         base = base.filter((location) => {
           return matchLocationToJfkLayout(location, selectedTerminalZone, selectedFloorLevel);
         });
+      } else if (activeHubLayout && selectedTerminalZone !== 'ALL') {
+        const activeTerm = activeHubLayout.terminals.find((t) => t.id === selectedTerminalZone);
+        if (activeTerm) {
+          base = base.filter((location) => {
+            if ((location.zone || '').toUpperCase() === selectedTerminalZone.toUpperCase()) {
+              return true;
+            }
+            return getDistanceMiles(activeTerm.coordinate, location.coordinate) <= 0.45;
+          });
+        }
       } else if (selectedFloorLevel !== 'ALL') {
-        // Fallback for non-MCO/non-JFK airports to filter by simple levels
+        // Fallback for other airports to filter by simple levels
         base = base.filter((location) => {
           const lvl = location.level || '';
           return matchLevel(lvl, selectedFloorLevel as any);
         });
       }
+    }
+
+    // 2c. Re-apply category filter cleanly after hub merges (e.g. 1-tap Transit filter)
+    if (displayMode === 'AIRPORT' && selectedDirectoryCategory !== 'ALL' && !query) {
+      base = base.filter((location) => isLocationInCategory(location, selectedDirectoryCategory));
     }
 
     // 3. Distance and highlight filters for AIRPORT mode
@@ -2590,6 +2644,7 @@ export default function MapScreen() {
     selectedFloorLevel,
     airportHintLocations,
     mcoLocalLocations,
+    activeHubLayout,
   ]);
   const displayedSpotCount = displayedLocations.length;
   const airportCorePaths = useMemo(() => {
@@ -3582,6 +3637,8 @@ export default function MapScreen() {
         selectedTerminalZone={selectedTerminalZone}
         selectedFloorLevel={selectedFloorLevel}
         navigationRouteGeometry={navigationRouteGeometry}
+        transitRoutes={activeHubLayout?.transitRoutes || []}
+        onTransitRoutePress={handleTransitRoutePress}
       />
 
       {/* Dark overlay scrim disabled per crew feedback to keep map visible */}
@@ -4317,7 +4374,7 @@ export default function MapScreen() {
       />
 
       {displayMode === 'AIRPORT' && (
-        (activeAirportCode === 'MCO' || activeAirportCode === 'JFK') ? (
+        activeHubLayout ? (
           <>
             <View style={[styles.indoorSelectorPillContainer, { top: hubTop + 60 }]}>
               <TouchableOpacity
@@ -4329,16 +4386,51 @@ export default function MapScreen() {
                   <BlurView intensity={65} tint={isDark ? 'dark' : 'light'} style={StyleSheet.absoluteFill} />
                 ) : null}
                 <Ionicons name="layers-outline" size={15} color={theme.colors.primary} />
-                <Text style={styles.indoorSelectorPillText}>
-                  {selectedTerminalZone === 'ALL' && selectedFloorLevel === 'ALL'
-                    ? 'Outdoor View'
-                    : getActiveSelectorLabel()}
+                <Text style={styles.indoorSelectorPillText} numberOfLines={1}>
+                  {getActiveSelectorLabel()}
                 </Text>
                 <View style={styles.indoorCountBadge}>
                   <Text style={styles.indoorCountBadgeText}>{displayedLocations.length}</Text>
                 </View>
                 <Ionicons name="chevron-down" size={14} color={theme.colors.textMuted} />
               </TouchableOpacity>
+
+              {/* 1-Tap Transit Spotlight Pill */}
+              {activeHubLayout.transitRoutes.length > 0 ? (
+                <TouchableOpacity
+                  style={[
+                    styles.transitQuickPill,
+                    selectedDirectoryCategory === 'TRANSPORT' && styles.transitQuickPillActive,
+                  ]}
+                  activeOpacity={0.82}
+                  onPress={() => {
+                    const nextCat = selectedDirectoryCategory === 'TRANSPORT' ? 'ALL' : 'TRANSPORT';
+                    setSelectedDirectoryCategory(nextCat);
+                    if (nextCat === 'TRANSPORT') {
+                      setSelectedTerminalZone('ALL');
+                      setSelectedFloorLevel('ALL');
+                      focusMap(activeAirportCenter, { latitudeDelta: 0.022, longitudeDelta: 0.022 });
+                    }
+                  }}
+                >
+                  {Platform.OS === 'ios' && selectedDirectoryCategory !== 'TRANSPORT' ? (
+                    <BlurView intensity={60} tint={isDark ? 'dark' : 'light'} style={StyleSheet.absoluteFill} />
+                  ) : null}
+                  <Ionicons
+                    name="train-outline"
+                    size={13}
+                    color={selectedDirectoryCategory === 'TRANSPORT' ? theme.colors.background : '#38BDF8'}
+                  />
+                  <Text
+                    style={[
+                      styles.transitQuickPillText,
+                      selectedDirectoryCategory === 'TRANSPORT' && styles.transitQuickPillTextActive,
+                    ]}
+                  >
+                    Transit
+                  </Text>
+                </TouchableOpacity>
+              ) : null}
 
               {/* 1-Tap Liquid Glass Floor Switcher for multi-level terminals */}
               {selectedTerminalZone !== 'ALL' && getSelectorLevelsForZone().length > 1 ? (
@@ -4347,15 +4439,7 @@ export default function MapScreen() {
                     <BlurView intensity={65} tint={isDark ? 'dark' : 'light'} style={StyleSheet.absoluteFill} />
                   ) : null}
                   {getSelectorLevelsForZone().map((lvl) => {
-                    const actualLevelValue =
-                      lvl === 'B' && selectedTerminalZone === 'MAIN_AB'
-                        ? 'TUNNEL'
-                        : lvl === 'B' && selectedTerminalZone === 'TRAIN'
-                          ? 'TRAIN_PLATFORM'
-                          : lvl;
-                    const isActive =
-                      selectedFloorLevel === actualLevelValue ||
-                      (lvl === 'B' && (selectedFloorLevel === 'TUNNEL' || selectedFloorLevel === 'TRAIN_PLATFORM' || selectedFloorLevel === 'B'));
+                    const isActive = selectedFloorLevel === lvl;
 
                     return (
                       <TouchableOpacity
@@ -4364,11 +4448,12 @@ export default function MapScreen() {
                         activeOpacity={0.8}
                         onPress={() => {
                           setSelectedLocation(null);
-                          setSelectedFloorLevel(actualLevelValue);
+                          setSelectedDirectoryCategory('ALL');
+                          setSelectedFloorLevel(lvl);
                         }}
                       >
                         <Text style={[styles.quickFloorBtnText, isActive && styles.quickFloorBtnTextActive]}>
-                          {lvl === 'B' ? 'B' : `L${lvl}`}
+                          L{lvl}
                         </Text>
                       </TouchableOpacity>
                     );
@@ -4383,250 +4468,159 @@ export default function MapScreen() {
               visible={isTerminalSelectorVisible}
               onRequestClose={() => setIsTerminalSelectorVisible(false)}
             >
-              <TouchableOpacity 
-                style={styles.selectorModalOverlay} 
-                activeOpacity={1} 
+              <TouchableOpacity
+                style={styles.selectorModalOverlay}
+                activeOpacity={1}
                 onPress={() => setIsTerminalSelectorVisible(false)}
               >
                 <BlurView tint="dark" intensity={85} style={styles.selectorBlurContainer}>
-                  <TouchableOpacity 
-                    activeOpacity={1} 
-                    style={[styles.selectorSheet, { backgroundColor: isDark ? 'rgba(14, 15, 24, 0.88)' : 'rgba(255, 255, 255, 0.94)' }]}
+                  <TouchableOpacity
+                    activeOpacity={1}
+                    style={[styles.selectorSheet, { backgroundColor: isDark ? 'rgba(14, 15, 24, 0.9)' : 'rgba(255, 255, 255, 0.95)' }]}
                   >
                     <View style={styles.selectorHeader}>
-                      <Text style={[styles.selectorTitle, { color: theme.colors.text }]}>
-                        {activeAirportCode === 'JFK' ? 'JFK Terminals' : 'MCO Terminals & Gates'}
-                      </Text>
+                      <View style={{ flex: 1, paddingRight: 12 }}>
+                        <Text style={[styles.selectorTitle, { color: theme.colors.text }]}>
+                          {activeAirportCode} Terminals & Transit
+                        </Text>
+                        <Text style={styles.selectorSubtitle} numberOfLines={2}>
+                          {activeHubLayout.headline}
+                        </Text>
+                      </View>
                       <TouchableOpacity onPress={() => setIsTerminalSelectorVisible(false)} style={styles.selectorCloseBtn}>
                         <Ionicons name="close-circle" size={24} color={theme.colors.textMuted} />
                       </TouchableOpacity>
                     </View>
 
-                    {activeAirportCode === 'MCO' ? (
-                      <View style={styles.compactTerminalSheetBody}>
-                        <Text style={styles.selectorSectionHeader}>TERMINALS</Text>
-                        <View style={styles.terminalGridRow}>
-                          <TouchableOpacity
-                            style={[
-                              styles.terminalGridCard,
-                              selectedTerminalZone === 'MAIN_AB' && styles.terminalGridCardActive,
-                            ]}
-                            onPress={() => {
-                              setSelectedLocation(null);
-                              setSelectedTerminalZone('MAIN_AB');
-                              setSelectedFloorLevel('3');
-                              setIsTerminalSelectorVisible(false);
-                              focusMap({ latitude: 28.4312, longitude: -81.3078 }, { latitudeDelta: 0.0044, longitudeDelta: 0.0044 });
-                            }}
-                          >
-                            <Ionicons
-                              name="business-outline"
-                              size={18}
-                              color={selectedTerminalZone === 'MAIN_AB' ? theme.colors.background : theme.colors.primary}
-                            />
-                            <Text style={[styles.terminalGridTitle, selectedTerminalZone === 'MAIN_AB' && styles.terminalGridTitleActive]}>
-                              Terminal A & B
-                            </Text>
-                            <Text style={[styles.terminalGridSub, selectedTerminalZone === 'MAIN_AB' && styles.terminalGridSubActive]}>
-                              Levels 1–4
-                            </Text>
-                          </TouchableOpacity>
-
-                          <TouchableOpacity
-                            style={[
-                              styles.terminalGridCard,
-                              selectedTerminalZone === 'MAIN_C' && styles.terminalGridCardActive,
-                            ]}
-                            onPress={() => {
-                              setSelectedLocation(null);
-                              setSelectedTerminalZone('MAIN_C');
-                              setSelectedFloorLevel('2');
-                              setIsTerminalSelectorVisible(false);
-                              focusMap({ latitude: 28.4118, longitude: -81.3136 }, { latitudeDelta: 0.0044, longitudeDelta: 0.0044 });
-                            }}
-                          >
-                            <Ionicons
-                              name="airplane-outline"
-                              size={18}
-                              color={selectedTerminalZone === 'MAIN_C' ? theme.colors.background : theme.colors.accent}
-                            />
-                            <Text style={[styles.terminalGridTitle, selectedTerminalZone === 'MAIN_C' && styles.terminalGridTitleActive]}>
-                              Terminal C
-                            </Text>
-                            <Text style={[styles.terminalGridSub, selectedTerminalZone === 'MAIN_C' && styles.terminalGridSubActive]}>
-                              Levels 1–2 · South
-                            </Text>
-                          </TouchableOpacity>
-                        </View>
-
-                        <Text style={[styles.selectorSectionHeader, { marginTop: 14 }]}>AIRSIDES (GATES)</Text>
-                        <View style={styles.airsideGrid}>
-                          {[
-                            { zone: 'AS1', label: 'Gates 1–29', sub: 'Airside 1', coords: { latitude: 28.4347, longitude: -81.3143 } },
-                            { zone: 'AS3', label: 'Gates 30–59', sub: 'Airside 3', coords: { latitude: 28.4268, longitude: -81.3137 } },
-                            { zone: 'AS4', label: 'Gates 70–99', sub: 'Airside 4', coords: { latitude: 28.4271, longitude: -81.3014 } },
-                            { zone: 'AS2', label: 'Gates 100–129', sub: 'Airside 2', coords: { latitude: 28.4352, longitude: -81.3016 } },
-                          ].map((airside) => {
-                            const active = selectedTerminalZone === airside.zone;
-                            return (
-                              <TouchableOpacity
-                                key={airside.zone}
-                                style={[styles.airsidePillCard, active && styles.terminalGridCardActive]}
-                                onPress={() => {
-                                  setSelectedLocation(null);
-                                  setSelectedTerminalZone(airside.zone);
-                                  setSelectedFloorLevel('AS_GATES');
-                                  setIsTerminalSelectorVisible(false);
-                                  focusMap(airside.coords, { latitudeDelta: 0.0042, longitudeDelta: 0.0042 });
-                                }}
-                              >
-                                <Text style={[styles.airsidePillTitle, active && styles.terminalGridTitleActive]}>
-                                  {airside.label}
-                                </Text>
-                                <Text style={[styles.airsidePillSub, active && styles.terminalGridSubActive]}>
-                                  {airside.sub}
-                                </Text>
-                              </TouchableOpacity>
-                            );
-                          })}
-                        </View>
-
-                        <View style={[styles.terminalGridRow, { marginTop: 14 }]}>
-                          <TouchableOpacity
-                            style={[
-                              styles.compactFooterBtn,
-                              selectedTerminalZone === 'TRAIN' && styles.terminalGridCardActive,
-                            ]}
-                            onPress={() => {
-                              setSelectedLocation(null);
-                              setSelectedTerminalZone('TRAIN');
-                              setSelectedFloorLevel('TRAIN_PLATFORM');
-                              setIsTerminalSelectorVisible(false);
-                              focusMap({ latitude: 28.4118, longitude: -81.3090 }, { latitudeDelta: 0.0038, longitudeDelta: 0.0038 });
-                            }}
-                          >
-                            <Ionicons
-                              name="train-outline"
-                              size={16}
-                              color={selectedTerminalZone === 'TRAIN' ? theme.colors.background : theme.colors.accent}
-                            />
-                            <Text style={[styles.compactFooterBtnText, selectedTerminalZone === 'TRAIN' && styles.terminalGridTitleActive]}>
-                              Train Station
-                            </Text>
-                          </TouchableOpacity>
-
-                          <TouchableOpacity
-                            style={[
-                              styles.compactFooterBtn,
-                              selectedTerminalZone === 'ALL' && styles.terminalGridCardActive,
-                            ]}
-                            onPress={() => {
-                              setSelectedLocation(null);
-                              setSelectedTerminalZone('ALL');
-                              setSelectedFloorLevel('ALL');
-                              setIsTerminalSelectorVisible(false);
-                              focusMap(activeAirportCenter, HUB_DELTA);
-                            }}
-                          >
-                            <Ionicons
-                              name="globe-outline"
-                              size={16}
-                              color={selectedTerminalZone === 'ALL' ? theme.colors.background : theme.colors.primary}
-                            />
-                            <Text style={[styles.compactFooterBtnText, selectedTerminalZone === 'ALL' && styles.terminalGridTitleActive]}>
-                              Full Airport
-                            </Text>
-                          </TouchableOpacity>
-                        </View>
-                      </View>
-                    ) : (
-                      <ScrollView contentContainerStyle={styles.selectorScrollContent}>
+                    <ScrollView
+                      contentContainerStyle={styles.compactTerminalSheetBody}
+                      showsVerticalScrollIndicator={false}
+                    >
+                      <View style={styles.sectionHeaderRowTight}>
+                        <Text style={styles.selectorSectionHeader}>TERMINALS & BUILDINGS</Text>
                         <TouchableOpacity
-                          style={[
-                            styles.selectorItem,
-                            selectedTerminalZone === 'ALL' && selectedFloorLevel === 'ALL' && styles.selectorItemActive
-                          ]}
                           onPress={() => {
                             setSelectedLocation(null);
+                            setSelectedDirectoryCategory('ALL');
                             setSelectedTerminalZone('ALL');
                             setSelectedFloorLevel('ALL');
                             setIsTerminalSelectorVisible(false);
-                            focusMap(activeAirportCenter, HUB_DELTA);
+                            focusMap(activeAirportCenter, { latitudeDelta: 0.018, longitudeDelta: 0.018 });
                           }}
                         >
-                          <Ionicons name="globe-outline" size={18} color={selectedTerminalZone === 'ALL' && selectedFloorLevel === 'ALL' ? '#FFF' : theme.colors.primary} />
-                          <Text style={[
-                            styles.selectorItemText,
-                            selectedTerminalZone === 'ALL' && selectedFloorLevel === 'ALL' && styles.selectorItemTextActive,
-                            { color: selectedTerminalZone === 'ALL' && selectedFloorLevel === 'ALL' ? '#FFF' : theme.colors.text }
-                          ]}>
-                            Full Airport (Show All)
-                          </Text>
+                          <Text style={styles.resetAirportLink}>Full Airport</Text>
                         </TouchableOpacity>
+                      </View>
 
-                        <View style={styles.selectorDivider} />
+                      <View style={styles.airsideGrid}>
+                        {activeHubLayout.terminals.map((term) => {
+                          const active = selectedTerminalZone === term.id;
+                          return (
+                            <TouchableOpacity
+                              key={term.id}
+                              style={[styles.airsidePillCard, active && styles.terminalGridCardActive]}
+                              onPress={() => {
+                                setSelectedLocation(null);
+                                setSelectedDirectoryCategory('ALL');
+                                setSelectedTerminalZone(term.id);
+                                const defaultLevel = term.levels?.includes('3')
+                                  ? '3'
+                                  : term.levels?.[0] || (term.kind === 'CONCOURSE' ? 'AS_GATES' : 'ALL');
+                                setSelectedFloorLevel(defaultLevel);
+                                setIsTerminalSelectorVisible(false);
+                                const deltaVal = term.delta || 0.0044;
+                                focusMap(term.coordinate, { latitudeDelta: deltaVal, longitudeDelta: deltaVal });
+                              }}
+                            >
+                              <View style={styles.terminalCardTopRow}>
+                                <Ionicons
+                                  name={
+                                    term.kind === 'TRANSIT'
+                                      ? 'train-outline'
+                                      : term.kind === 'CONCOURSE'
+                                        ? 'airplane-outline'
+                                        : 'business-outline'
+                                  }
+                                  size={14}
+                                  color={
+                                    active
+                                      ? theme.colors.background
+                                      : term.kind === 'TRANSIT'
+                                        ? '#FACC15'
+                                        : theme.colors.accent
+                                  }
+                                />
+                                <Text
+                                  style={[styles.airsidePillTitle, active && styles.terminalGridTitleActive]}
+                                  numberOfLines={1}
+                                >
+                                  {term.name}
+                                </Text>
+                              </View>
+                              <Text
+                                style={[styles.airsidePillSub, active && styles.terminalGridSubActive]}
+                                numberOfLines={1}
+                              >
+                                {term.subtitle}
+                              </Text>
+                            </TouchableOpacity>
+                          );
+                        })}
+                      </View>
 
-                        {JFK_SELECTOR_OPTIONS.map((section) => (
-                          <View key={section.section} style={styles.selectorSection}>
-                            <Text style={styles.selectorSectionHeader}>{section.section}</Text>
-                            {section.options.map((opt) => {
-                              const isSelected = selectedTerminalZone === opt.zone && selectedFloorLevel === opt.level;
+                      {activeHubLayout.transitRoutes.length > 0 ? (
+                        <View style={styles.transitGuideSection}>
+                          <Text style={styles.selectorSectionHeader}>INTER-TERMINAL TRANSIT & RAIL</Text>
+                          <Text style={styles.transitGuideIntro}>{activeHubLayout.transitTip}</Text>
+
+                          <View style={styles.transitRouteList}>
+                            {activeHubLayout.transitRoutes.map((route) => {
+                              const midPoint = route.coordinates[Math.floor(route.coordinates.length / 2)] || route.coordinates[0];
+                              const scopeText =
+                                route.securityScope === 'POST_SECURITY'
+                                  ? 'Post-Security'
+                                  : route.securityScope === 'REGIONAL'
+                                    ? 'Regional Rail'
+                                    : 'Pre-Security';
                               return (
                                 <TouchableOpacity
-                                  key={opt.label}
-                                  style={[styles.selectorItem, isSelected && styles.selectorItemActive]}
+                                  key={route.id}
+                                  style={styles.transitRouteCard}
+                                  activeOpacity={0.82}
                                   onPress={() => {
                                     setSelectedLocation(null);
-                                    setSelectedTerminalZone(opt.zone);
-                                    setSelectedFloorLevel(opt.level);
+                                    setSelectedTerminalZone('ALL');
+                                    setSelectedFloorLevel('ALL');
                                     setIsTerminalSelectorVisible(false);
-
-                                    let targetCoords = activeAirportCenter;
-                                    let targetDelta = HUB_DELTA;
-                                    if (opt.zone === 'T1') {
-                                      targetCoords = { latitude: 40.6435, longitude: -73.7895 };
-                                      targetDelta = { latitudeDelta: 0.0045, longitudeDelta: 0.0045 };
-                                    } else if (opt.zone === 'T4') {
-                                      targetCoords = { latitude: 40.6425, longitude: -73.7785 };
-                                      targetDelta = { latitudeDelta: 0.0045, longitudeDelta: 0.0045 };
-                                    } else if (opt.zone === 'T5') {
-                                      targetCoords = { latitude: 40.6460, longitude: -73.7745 };
-                                      targetDelta = { latitudeDelta: 0.0045, longitudeDelta: 0.0045 };
-                                    } else if (opt.zone === 'T7') {
-                                      targetCoords = { latitude: 40.6475, longitude: -73.7725 };
-                                      targetDelta = { latitudeDelta: 0.0045, longitudeDelta: 0.0045 };
-                                    } else if (opt.zone === 'T8') {
-                                      targetCoords = { latitude: 40.6470, longitude: -73.7885 };
-                                      targetDelta = { latitudeDelta: 0.0045, longitudeDelta: 0.0045 };
-                                    } else if (opt.zone === 'TWA') {
-                                      targetCoords = { latitude: 40.6455, longitude: -73.7775 };
-                                      targetDelta = { latitudeDelta: 0.0038, longitudeDelta: 0.0038 };
-                                    } else if (opt.zone === 'FED_CIRCLE') {
-                                      targetCoords = { latitude: 40.6586, longitude: -73.8070 };
-                                      targetDelta = { latitudeDelta: 0.0042, longitudeDelta: 0.0042 };
+                                    if (midPoint) {
+                                      focusMap(
+                                        { latitude: midPoint[1], longitude: midPoint[0] },
+                                        { latitudeDelta: 0.014, longitudeDelta: 0.014 }
+                                      );
                                     }
-                                    focusMap(targetCoords, targetDelta);
+                                    handleTransitRoutePress(route);
                                   }}
                                 >
-                                  <Ionicons
-                                    name={opt.icon || 'location-outline'}
-                                    size={18}
-                                    color={isSelected ? '#FFF' : theme.colors.primary}
-                                  />
-                                  <Text style={[
-                                    styles.selectorItemText,
-                                    isSelected && styles.selectorItemTextActive,
-                                    { color: isSelected ? '#FFF' : theme.colors.text }
-                                  ]}>
-                                    {opt.label}
-                                  </Text>
+                                  <View style={[styles.transitRouteDot, { backgroundColor: route.color }]} />
+                                  <View style={styles.transitRouteCopy}>
+                                    <Text style={styles.transitRouteName} numberOfLines={1}>
+                                      {route.name}
+                                    </Text>
+                                    <Text style={styles.transitRouteMeta} numberOfLines={1}>
+                                      {scopeText} · {route.frequency}
+                                    </Text>
+                                    <Text style={styles.transitRouteDesc} numberOfLines={2}>
+                                      {route.summary}
+                                    </Text>
+                                  </View>
+                                  <Ionicons name="chevron-forward" size={16} color={theme.colors.textMuted} />
                                 </TouchableOpacity>
                               );
                             })}
                           </View>
-                        ))}
-                      </ScrollView>
-                    )}
+                        </View>
+                      ) : null}
+                    </ScrollView>
                   </TouchableOpacity>
                 </BlurView>
               </TouchableOpacity>
@@ -6706,6 +6700,109 @@ const createStyles = (theme: AppTheme, isDark: boolean) =>
       color: theme.colors.text,
       fontSize: 12.5,
       fontWeight: '800',
+    },
+    transitQuickPill: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 5,
+      overflow: 'hidden',
+      paddingHorizontal: 11,
+      paddingVertical: 6,
+      borderRadius: 16,
+      borderWidth: 1,
+      borderColor: isDark ? 'rgba(56, 189, 248, 0.5)' : 'rgba(14, 165, 233, 0.4)',
+      backgroundColor: isDark ? 'rgba(18, 20, 32, 0.62)' : 'rgba(255, 255, 255, 0.84)',
+      shadowColor: '#000',
+      shadowOffset: { width: 0, height: 6 },
+      shadowOpacity: 0.2,
+      shadowRadius: 10,
+      elevation: 4,
+    },
+    transitQuickPillActive: {
+      backgroundColor: '#38BDF8',
+      borderColor: '#38BDF8',
+    },
+    transitQuickPillText: {
+      color: theme.colors.text,
+      fontSize: 11.5,
+      fontWeight: '800',
+    },
+    transitQuickPillTextActive: {
+      color: theme.colors.background,
+    },
+    selectorSubtitle: {
+      color: theme.colors.textMuted,
+      fontSize: 12,
+      fontWeight: '600',
+      marginTop: 2,
+    },
+    sectionHeaderRowTight: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      marginTop: 4,
+    },
+    resetAirportLink: {
+      color: theme.colors.accent,
+      fontSize: 12,
+      fontWeight: '800',
+    },
+    terminalCardTopRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 6,
+    },
+    transitGuideSection: {
+      marginTop: 16,
+      paddingTop: 14,
+      borderTopWidth: StyleSheet.hairlineWidth,
+      borderTopColor: isDark ? 'rgba(255, 255, 255, 0.12)' : 'rgba(0, 0, 0, 0.08)',
+      gap: 8,
+    },
+    transitGuideIntro: {
+      color: theme.colors.textMuted,
+      fontSize: 12.5,
+      lineHeight: 18,
+      fontWeight: '600',
+    },
+    transitRouteList: {
+      gap: 8,
+      marginTop: 4,
+    },
+    transitRouteCard: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 10,
+      padding: 12,
+      borderRadius: 14,
+      borderWidth: 1,
+      borderColor: isDark ? 'rgba(255, 255, 255, 0.12)' : 'rgba(0, 0, 0, 0.08)',
+      backgroundColor: isDark ? 'rgba(255, 255, 255, 0.05)' : 'rgba(0, 0, 0, 0.03)',
+    },
+    transitRouteDot: {
+      width: 10,
+      height: 10,
+      borderRadius: 5,
+      flexShrink: 0,
+    },
+    transitRouteCopy: {
+      flex: 1,
+      gap: 2,
+    },
+    transitRouteName: {
+      color: theme.colors.text,
+      fontSize: 13,
+      fontWeight: '800',
+    },
+    transitRouteMeta: {
+      color: theme.colors.accent,
+      fontSize: 11,
+      fontWeight: '800',
+    },
+    transitRouteDesc: {
+      color: theme.colors.textMuted,
+      fontSize: 11.5,
+      lineHeight: 16,
     },
     selectorModalOverlay: {
       flex: 1,

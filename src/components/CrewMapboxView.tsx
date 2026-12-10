@@ -1,4 +1,4 @@
-import React, { useMemo, useEffect, useRef } from 'react';
+import React, { useMemo, useEffect, useRef, useState } from 'react';
 import { Platform, StyleSheet, View, TouchableOpacity, Text } from 'react-native';
 import Mapbox from '@rnmapbox/maps';
 import { BlurView } from 'expo-blur';
@@ -7,6 +7,7 @@ import { AppTheme } from '../theme/theme';
 import { CrewLocation, Coordinates, LocationType } from '../types/locations';
 import { Alert } from '../types/alerts';
 import { runtimeConfig } from '../config/runtime';
+import { AirportTransitRoute } from '../data/airportHubLayouts';
 
 // Set Mapbox access token dynamically from validated environment config
 const mapboxToken = runtimeConfig.mapboxAccessToken;
@@ -58,6 +59,8 @@ interface CrewMapboxViewProps {
   onMePress?: () => void;
   onLocateMeRequest?: () => void;
   navigationRouteGeometry?: [number, number][] | null;
+  transitRoutes?: AirportTransitRoute[];
+  onTransitRoutePress?: (route: AirportTransitRoute) => void;
   selectedTerminalZone?: string;
   selectedFloorLevel?: string;
   tempAlertCoordinate?: Coordinates | null;
@@ -85,6 +88,8 @@ export function CrewMapboxView({
   onMePress,
   onLocateMeRequest,
   navigationRouteGeometry,
+  transitRoutes = [],
+  onTransitRoutePress,
   selectedTerminalZone,
   selectedFloorLevel,
   tempAlertCoordinate = null,
@@ -97,6 +102,7 @@ export function CrewMapboxView({
   const mapViewRef = useRef<Mapbox.MapView | null>(null);
   const currentZoomRef = useRef(16.5);
   const isFirstRender = useRef(true);
+  const [is3DMode, setIs3DMode] = useState(true);
 
   const firstName = useMemo(() => {
     if (!userProfile?.fullName) return 'Me';
@@ -147,11 +153,23 @@ export function CrewMapboxView({
       cameraRef.current.setCamera({
         centerCoordinate: [focusCoordinates.longitude, focusCoordinates.latitude],
         zoomLevel,
-        animationDuration: isFirst ? 0 : 420,
+        pitch: is3DMode ? 42 : 0,
+        animationDuration: isFirst ? 0 : 450,
       });
       currentZoomRef.current = zoomLevel;
     }
-  }, [focusCoordinates, focusDelta, focusRevision, navigationRouteGeometry]);
+  }, [focusCoordinates, focusDelta, focusRevision, is3DMode, navigationRouteGeometry]);
+
+  const handleToggle3D = () => {
+    const next3D = !is3DMode;
+    setIs3DMode(next3D);
+    if (cameraRef.current) {
+      cameraRef.current.setCamera({
+        pitch: next3D ? 42 : 0,
+        animationDuration: 350,
+      });
+    }
+  };
 
   const handleZoomIn = () => {
     if (cameraRef.current) {
@@ -261,11 +279,45 @@ export function CrewMapboxView({
 
   const getSpotSortPriority = (loc: CrewLocation): number => {
     if (loc.id === selectedLocationId) return 1;
-    if (loc.isCrewFavorite) return 2;
-    if (loc.type === LocationType.COFFEE || loc.type === LocationType.RESTAURANT) return 3;
-    if (loc.airportCoreKind === 'SECURITY' || loc.type === LocationType.LOUNGE) return 4;
-    if (loc.type === LocationType.SHOPPING) return 5;
-    return 6;
+    if (loc.airportCoreKind === 'SHUTTLE' || loc.airportCoreKind === 'GROUND') return 2;
+    if (loc.isCrewFavorite) return 3;
+    if (loc.type === LocationType.COFFEE || loc.type === LocationType.RESTAURANT) return 4;
+    if (loc.airportCoreKind === 'SECURITY' || loc.type === LocationType.LOUNGE) return 5;
+    if (loc.type === LocationType.SHOPPING) return 6;
+    return 7;
+  };
+
+  // GPU-accelerated GeoJSON for inter-terminal & Brightline transit routes
+  const transitRoutesGeoJSON = useMemo(() => {
+    if (!transitRoutes || transitRoutes.length === 0) return null;
+    return {
+      type: 'FeatureCollection' as const,
+      features: transitRoutes.map((route) => ({
+        type: 'Feature' as const,
+        id: route.id,
+        properties: {
+          id: route.id,
+          label: route.shortLabel,
+          color: route.color,
+          isRail: route.mode === 'RAIL' ? 1 : 0,
+        },
+        geometry: {
+          type: 'LineString' as const,
+          coordinates: route.coordinates,
+        },
+      })),
+    } as any;
+  }, [transitRoutes]);
+
+  const handleTransitRouteFeaturePress = (event: any) => {
+    const feature = event?.features?.[0];
+    const routeId = feature?.properties?.id || feature?.id;
+    if (!routeId) return;
+    const matched = transitRoutes.find((r) => r.id === routeId);
+    if (matched) {
+      lastMarkerSelectedTime.current = Date.now();
+      onTransitRoutePress?.(matched);
+    }
   };
 
   // GPU-accelerated GeoJSON layer for all floor-matched airport directory spots
@@ -287,6 +339,14 @@ export function CrewMapboxView({
           name: loc.shortLabel || loc.name,
           color: getSpotDotColor(loc),
           isSelected: loc.id === selectedLocationId ? 1 : 0,
+          isPrimarySpot:
+            loc.airportCoreKind === 'SHUTTLE' ||
+            loc.airportCoreKind === 'GROUND' ||
+            loc.type === LocationType.RESTAURANT ||
+            loc.type === LocationType.COFFEE ||
+            loc.type === LocationType.LOUNGE
+              ? 1
+              : 0,
           sortKey: getSpotSortPriority(loc),
         },
         geometry: {
@@ -671,6 +731,7 @@ export function CrewMapboxView({
           ref={cameraRef}
           defaultSettings={{
             zoomLevel: 16.3,
+            pitch: 42,
             centerCoordinate: [center.longitude, center.latitude],
           }}
         />
@@ -732,6 +793,54 @@ export function CrewMapboxView({
           </Mapbox.ShapeSource>
         )}
 
+        {/* Glowing 3D Inter-Terminal & Rail Transit Corridors (Brightline, APM, Shuttles, AirTrain) */}
+        {transitRoutesGeoJSON && (
+          <Mapbox.ShapeSource
+            id="airportTransitRoutesSource"
+            shape={transitRoutesGeoJSON}
+            hitbox={{ width: 28, height: 28 }}
+            onPress={handleTransitRouteFeaturePress}
+          >
+            <Mapbox.LineLayer
+              id="airportTransitRoutesGlow"
+              slot="top"
+              style={{
+                lineColor: ['get', 'color'],
+                lineWidth: 9,
+                lineOpacity: 0.25,
+                lineCap: 'round',
+                lineJoin: 'round',
+              }}
+            />
+            <Mapbox.LineLayer
+              id="airportTransitRoutesCore"
+              slot="top"
+              style={{
+                lineColor: ['get', 'color'],
+                lineWidth: 3.6,
+                lineDasharray: [2.2, 1.4],
+                lineCap: 'round',
+                lineJoin: 'round',
+              }}
+            />
+            <Mapbox.SymbolLayer
+              id="airportTransitRoutesLabels"
+              slot="top"
+              minZoomLevel={12.5}
+              style={{
+                symbolPlacement: 'line-center',
+                textField: ['get', 'label'],
+                textSize: 11,
+                textFont: ['DIN Pro Bold', 'Arial Unicode MS Bold'],
+                textColor: '#FFFFFF',
+                textHaloColor: 'rgba(6, 7, 11, 0.96)',
+                textHaloWidth: 1.8,
+                textAllowOverlap: true,
+              }}
+            />
+          </Mapbox.ShapeSource>
+        )}
+
         {/* GPU-Accelerated Floor-Filtered Airport Directory Spots & Labels (slot="top" renders above 3D buildings) */}
         <Mapbox.ShapeSource
           id="airportFloorSpotsSource"
@@ -747,8 +856,10 @@ export function CrewMapboxView({
               circleRadius: [
                 'case',
                 ['==', ['get', 'isSelected'], 1],
-                9.5,
-                7,
+                10,
+                ['==', ['get', 'isPrimarySpot'], 1],
+                8,
+                6.5,
               ],
               circleStrokeWidth: 2,
               circleStrokeColor: '#FFFFFF',
@@ -758,11 +869,11 @@ export function CrewMapboxView({
           <Mapbox.SymbolLayer
             id="airportFloorSpotsLabels"
             slot="top"
-            minZoomLevel={14.5}
+            minZoomLevel={13.6}
             style={{
               textField: ['get', 'name'],
               symbolSortKey: ['get', 'sortKey'],
-              textSize: 11.5,
+              textSize: 11,
               textFont: ['DIN Pro Bold', 'Arial Unicode MS Bold'],
               textOffset: [0, 1.3],
               textAnchor: 'top',
@@ -771,7 +882,7 @@ export function CrewMapboxView({
               textHaloColor: isDark ? 'rgba(6, 7, 11, 0.95)' : 'rgba(255, 255, 255, 0.95)',
               textHaloWidth: 1.6,
               textAllowOverlap: false,
-              textPadding: 2,
+              textPadding: 1,
             }}
           />
         </Mapbox.ShapeSource>
@@ -867,7 +978,7 @@ export function CrewMapboxView({
         })}
       </Mapbox.MapView>
 
-      {/* Floating Liquid Glass Zoom Controls */}
+      {/* Floating Liquid Glass Zoom & 3D Controls */}
       <View style={styles.zoomControls}>
         {Platform.OS === 'ios' ? (
           <BlurView intensity={65} tint={isDark ? 'dark' : 'light'} style={StyleSheet.absoluteFill} />
@@ -878,6 +989,12 @@ export function CrewMapboxView({
         <View style={styles.zoomDivider} />
         <TouchableOpacity style={styles.zoomButton} onPress={handleZoomOut}>
           <Ionicons name="remove" size={20} color={theme.colors.text} />
+        </TouchableOpacity>
+        <View style={styles.zoomDivider} />
+        <TouchableOpacity style={styles.zoomButton} onPress={handleToggle3D}>
+          <Text style={[styles.mode3DText, is3DMode && { color: theme.colors.accent }]}>
+            {is3DMode ? '3D' : '2D'}
+          </Text>
         </TouchableOpacity>
       </View>
 
@@ -1059,6 +1176,12 @@ const createStyles = (theme: AppTheme, isDark: boolean) =>
       height: 40,
       alignItems: 'center',
       justifyContent: 'center',
+    },
+    mode3DText: {
+      color: theme.colors.textMuted,
+      fontSize: 11.5,
+      fontWeight: '900',
+      letterSpacing: 0.4,
     },
     zoomDivider: {
       width: '62%',

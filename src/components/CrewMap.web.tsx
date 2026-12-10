@@ -78,6 +78,8 @@ export type CrewMapProps = {
   selectedTerminalZone?: string;
   selectedFloorLevel?: string;
   navigationRouteGeometry?: [number, number][] | null;
+  transitRoutes?: any[];
+  onTransitRoutePress?: (route: any) => void;
   tempAlertCoordinate?: Coordinates | null;
   onTempAlertCoordinateChange?: (coordinate: Coordinates) => void;
   onAlertPress?: (alert: Alert) => void;

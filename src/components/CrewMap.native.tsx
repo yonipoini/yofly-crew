@@ -9,6 +9,7 @@ import { getLocationMarkerColors, getLocationTypeLabel } from '../utils/mapLocat
 import { clamp, getConnectorStyle, createStyles as createSharedStyles, AirportBlueprint } from './CrewMapShared';
 import { CrewAirportSvgMap } from './CrewAirportSvgMap';
 import { runtimeConfig } from '../config/runtime';
+import { AirportTransitRoute } from '../data/airportHubLayouts';
 
 const getAlertIcon = (type: string): keyof typeof Ionicons.glyphMap => {
   switch (type) {
@@ -84,6 +85,8 @@ export type CrewMapProps = {
   selectedTerminalZone?: string;
   selectedFloorLevel?: string;
   navigationRouteGeometry?: [number, number][] | null;
+  transitRoutes?: AirportTransitRoute[];
+  onTransitRoutePress?: (route: AirportTransitRoute) => void;
   tempAlertCoordinate?: Coordinates | null;
   onTempAlertCoordinateChange?: (coordinate: Coordinates) => void;
   onAlertPress?: (alert: Alert) => void;
@@ -123,6 +126,8 @@ export function CrewMap({
   selectedTerminalZone = 'ALL',
   selectedFloorLevel = 'ALL',
   navigationRouteGeometry,
+  transitRoutes = [],
+  onTransitRoutePress,
   tempAlertCoordinate = null,
   onTempAlertCoordinateChange,
   onAlertPress,
@@ -157,6 +162,8 @@ export function CrewMap({
           onMePress={onMePress}
           onLocateMeRequest={onLocateMeRequest}
           navigationRouteGeometry={navigationRouteGeometry}
+          transitRoutes={transitRoutes}
+          onTransitRoutePress={onTransitRoutePress}
           selectedTerminalZone={selectedTerminalZone}
           selectedFloorLevel={selectedFloorLevel}
           tempAlertCoordinate={tempAlertCoordinate}
