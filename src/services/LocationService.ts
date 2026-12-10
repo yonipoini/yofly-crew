@@ -1081,7 +1081,7 @@ export const LocationService = {
       ...enrichedProviderLocations,
     ])
       .sort((left, right) => getRecommendationScore(right) - getRecommendationScore(left))
-      .slice(0, 120); // Increased slice to 120 so remote terminal spots aren't cut off
+      .slice(0, 180); // Keep generous coverage for multi-terminal shops, dining & transit
   },
 
   async getProviderLocations(options: LocationSearchOptions): Promise<CrewLocation[]> {
@@ -1507,13 +1507,14 @@ export const LocationService = {
       const overpassQuery = `
         [out:json][timeout:25];
         (
-          node["amenity"~"restaurant|cafe|fast_food|bar|pub|bank|atm|car_rental|charging_station"](${latMin},${lonMin},${latMax},${lonMax});
-          way["amenity"~"restaurant|cafe|fast_food|bar|pub|bank|atm|car_rental|charging_station"](${latMin},${lonMin},${latMax},${lonMax});
+          node["amenity"~"restaurant|cafe|fast_food|food_court|ice_cream|bar|pub|pharmacy|car_rental|bus_station"](${latMin},${lonMin},${latMax},${lonMax});
+          way["amenity"~"restaurant|cafe|fast_food|food_court|ice_cream|bar|pub|pharmacy|car_rental|bus_station"](${latMin},${lonMin},${latMax},${lonMax});
           node["tourism"~"hotel|motel|guest_house"](${latMin},${lonMin},${latMax},${lonMax});
           way["tourism"~"hotel|motel|guest_house"](${latMin},${lonMin},${latMax},${lonMax});
-          node["shop"](${latMin},${lonMin},${latMax},${lonMax});
-          way["shop"](${latMin},${lonMin},${latMax},${lonMax});
-          node["leisure"~"fitness_centre|sports_centre"](${latMin},${lonMin},${latMax},${lonMax});
+          node["shop"]["name"](${latMin},${lonMin},${latMax},${lonMax});
+          way["shop"]["name"](${latMin},${lonMin},${latMax},${lonMax});
+          node["railway"~"station|stop"]["name"](${latMin},${lonMin},${latMax},${lonMax});
+          node["leisure"~"fitness_centre|sports_centre"]["name"](${latMin},${lonMin},${latMax},${lonMax});
         );
         out body center;
       `;
@@ -1545,23 +1546,21 @@ export const LocationService = {
 
           let name = tags.name || tags.operator || tags.brand;
           if (!name) {
-            if (tags.amenity === 'atm') name = 'Airport ATM';
-            else if (tags.amenity === 'charging_station') name = 'Charging Station';
-            else if (tags.amenity === 'car_rental') name = `${tags.operator || 'Airport'} Car Rental`;
-            else if (tags.tourism === 'hotel') name = 'Airport Hotel';
-            else if (tags.shop) name = `${tags.shop.charAt(0).toUpperCase() + tags.shop.slice(1)} Shop`;
-            else name = 'Airport Directory Location';
+            if (tags.amenity === 'car_rental') name = `${tags.operator || 'Airport'} Car Rental`;
+            else if (tags.amenity === 'bus_station') name = 'Airport Public Bus Station';
+            else return null; // Skip unnamed generic OSM stubs (charging stations, generic shops, ATMs)
           }
 
           let type = LocationType.RESTAURANT;
-          if (tags.amenity === 'cafe') type = LocationType.COFFEE;
+          if (tags.amenity === 'cafe' || tags.amenity === 'ice_cream') type = LocationType.COFFEE;
+          else if (tags.amenity === 'pharmacy') type = LocationType.PHARMACY;
           else if (tags.leisure === 'fitness_centre' || tags.leisure === 'sports_centre') type = LocationType.GYM;
-          else if (tags.amenity === 'bank' || tags.amenity === 'atm' || tags.amenity === 'charging_station') type = LocationType.SERVICE;
+          else if (tags.amenity === 'car_rental' || tags.amenity === 'bus_station' || tags.railway) type = LocationType.SERVICE;
           else if (tags.shop) type = LocationType.SHOPPING;
           else if (tags.tourism === 'hotel') type = LocationType.LOUNGE;
           else if (tags.amenity === 'bar' || tags.amenity === 'pub') type = LocationType.NIGHTLIFE;
 
-          // Parse floor level
+          // Parse floor level (with airport-aware defaults so MCO Level 3 mall shops aren't buried on Level 1)
           let levelStr = '1';
           if (tags.level !== undefined && tags.level !== null) {
             const levelVal = String(tags.level).trim();
@@ -1577,10 +1576,19 @@ export const LocationService = {
               levelStr = '3';
             } else if (lowerName.includes('arrivals') || lowerName.includes('baggage') || lowerAddr.includes('arrival')) {
               levelStr = '2';
-            } else if (lowerName.includes('ground') || lowerName.includes('shuttle') || lowerName.includes('car rental')) {
+            } else if (lowerName.includes('ground') || lowerName.includes('shuttle') || lowerName.includes('car rental') || tags.amenity === 'car_rental' || tags.amenity === 'bus_station') {
               levelStr = '1';
-            } else if (lowerName.includes('tunnel') || lowerName.includes('train')) {
-              levelStr = 'B';
+            } else if (lowerName.includes('tunnel') || lowerName.includes('train') || tags.railway) {
+              levelStr = 'Platform';
+            } else if (normalizedAirportCode === 'MCO') {
+              // At MCO, Main Terminal shops & food court are on Level 3, Terminal C Palm Court is Level 2
+              if (elLat < 28.416) {
+                levelStr = 'Level 2';
+              } else if (elLat > 28.433 || elLat < 28.4285) {
+                levelStr = 'Gates';
+              } else {
+                levelStr = 'Level 3';
+              }
             }
           }
 
@@ -1595,13 +1603,13 @@ export const LocationService = {
           else if (lowerName.includes('federal circle') || lowerAddr.includes('federal circle')) zoneStr = 'FED_CIRCLE';
           else if (lowerName.includes('twa') || lowerAddr.includes('twa')) zoneStr = 'TWA';
           else if (normalizedAirportCode === 'MCO') {
-            if (lowerName.includes('terminal c') || lowerAddr.includes('terminal c')) zoneStr = 'MAIN_C';
-            else if (lowerName.includes('airside 1') || lowerAddr.includes('airside 1')) zoneStr = 'AS1';
-            else if (lowerName.includes('airside 2') || lowerAddr.includes('airside 2')) zoneStr = 'AS2';
-            else if (lowerName.includes('airside 3') || lowerAddr.includes('airside 3')) zoneStr = 'AS3';
-            else if (lowerName.includes('airside 4') || lowerAddr.includes('airside 4')) zoneStr = 'AS4';
-            else if (lowerName.includes('train') || lowerAddr.includes('train')) zoneStr = 'TRAIN';
-            else zoneStr = 'MAIN_AB';
+            if (lowerName.includes('brightline') || lowerName.includes('train station') || tags.railway) zoneStr = 'Train Station';
+            else if (lowerName.includes('terminal c') || lowerAddr.includes('terminal c') || elLat < 28.416) zoneStr = 'Terminal C';
+            else if (lowerName.includes('airside 1') || (elLat > 28.433 && elLon < -81.31)) zoneStr = 'Airside 1';
+            else if (lowerName.includes('airside 3') || (elLat < 28.4285 && elLat > 28.422 && elLon < -81.31)) zoneStr = 'Airside 3';
+            else if (lowerName.includes('airside 4') || (elLat < 28.4285 && elLat > 28.422 && elLon > -81.305)) zoneStr = 'Airside 4';
+            else if (lowerName.includes('airside 2') || (elLat > 28.433 && elLon > -81.305)) zoneStr = 'Airside 2';
+            else zoneStr = 'Main Terminal';
           }
 
           return {

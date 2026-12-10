@@ -34,9 +34,12 @@ import { useResponsiveLayout } from '../../src/hooks/useResponsiveLayout';
 import { runtimeConfig } from '../../src/config/runtime';
 import { OrderAheadService } from '../../src/services/OrderAheadService';
 import {
+  AirportGroundTransportItem,
   AirportTransitRoute,
+  dedupeAirportUtilitySpots,
   getAirportHubLayout,
   isAirportMapClutter,
+  isUtilityNavigationSpot,
   normalizeAirportSpot,
 } from '../../src/data/airportHubLayouts';
 
@@ -211,6 +214,7 @@ const matchLocationToMcoLayout = (
     if (zone === 'MAIN_AB') {
       zoneMatch =
         locZone.includes('a/b') ||
+        locZone.includes('main_ab') ||
         locZone.includes('main terminal') ||
         locName.includes('main terminal') ||
         locShort.includes('main') ||
@@ -2571,10 +2575,11 @@ export default function MapScreen() {
       base = merged;
     }
 
-    // 2a-clean. Strip non-business infrastructure clutter (Defibrillators, Wall Art, Elevators,
-    // Bag Claim 1-32, Airline Counters) during normal map browsing so real restaurants & transit shine.
+    // 2a-clean. Strip visual spam (Fire Extinguishers, Defibrillators, Wall/Floor Art, Ceramics,
+    // Charging Stations, Bag Claim 1-32 carousels, Class III Bus bays, Airline Counters) and
+    // collapse stacked duplicate Elevators/Escalators/Stairs so shops, dining, baggage & transit shine.
     if (!query) {
-      base = base.filter((location) => !isAirportMapClutter(location));
+      base = dedupeAirportUtilitySpots(base.filter((location) => !isAirportMapClutter(location)));
     }
 
     // 2b. Filter by selected terminal zone and floor level concurrently (only when not searching or category filtering)
@@ -2727,6 +2732,9 @@ export default function MapScreen() {
         : `No ${selectedType.toLowerCase().replace('_', ' ')} spots are loaded near ${activeAirportCode} yet.`;
 
   const getMarkerIcon = (location: CrewLocation) => {
+    if (isUtilityNavigationSpot(location)) {
+      return 'swap-vertical';
+    }
     if (location.airportCore) {
       switch (location.airportCoreKind) {
         case 'TERMINAL':
@@ -2766,7 +2774,7 @@ export default function MapScreen() {
       case LocationType.LOUNGE:
         return 'bed';
       case LocationType.SHOPPING:
-        return 'cart';
+        return 'bag-handle';
       case LocationType.SERVICE:
         return 'cash';
       default:
@@ -4614,6 +4622,80 @@ export default function MapScreen() {
                                     </Text>
                                   </View>
                                   <Ionicons name="chevron-forward" size={16} color={theme.colors.textMuted} />
+                                </TouchableOpacity>
+                              );
+                            })}
+                          </View>
+                        </View>
+                      ) : null}
+
+                      {activeHubLayout.groundTransport && activeHubLayout.groundTransport.length > 0 ? (
+                        <View style={styles.transitGuideSection}>
+                          <Text style={styles.selectorSectionHeader}>GROUND TRANSPORT & GETTING OUT</Text>
+                          <View style={styles.transitRouteList}>
+                            {activeHubLayout.groundTransport.map((item: AirportGroundTransportItem) => {
+                              const categoryMeta: Record<
+                                AirportGroundTransportItem['category'],
+                                { icon: keyof typeof Ionicons.glyphMap; color: string; tag: string }
+                              > = {
+                                RAIL: { icon: 'train-outline', color: '#FACC15', tag: 'RAIL' },
+                                BUS: { icon: 'bus-outline', color: '#10B981', tag: 'PUBLIC BUS' },
+                                RIDESHARE: { icon: 'car-sport-outline', color: '#38BDF8', tag: 'UBER / LYFT' },
+                                RENTAL: { icon: 'key-outline', color: '#C084FC', tag: 'RENTAL CARS' },
+                                SHUTTLE: { icon: 'swap-horizontal-outline', color: '#72DDE1', tag: 'SHUTTLE' },
+                              };
+                              const meta = categoryMeta[item.category];
+                              return (
+                                <TouchableOpacity
+                                  key={item.id}
+                                  style={styles.groundTransportCard}
+                                  activeOpacity={item.coordinate ? 0.8 : 0.95}
+                                  onPress={() => {
+                                    if (item.coordinate) {
+                                      setSelectedLocation(null);
+                                      setSelectedDirectoryCategory('TRANSPORT');
+                                      setSelectedTerminalZone('ALL');
+                                      setSelectedFloorLevel('ALL');
+                                      setIsTerminalSelectorVisible(false);
+                                      focusMap(item.coordinate, { latitudeDelta: 0.0045, longitudeDelta: 0.0045 });
+                                    } else {
+                                      RNAlert.alert(item.title, `${item.location}\n\n${item.details}`);
+                                    }
+                                  }}
+                                >
+                                  <View style={styles.groundTransportHeader}>
+                                    <View
+                                      style={[
+                                        styles.groundTransportIconWrap,
+                                        { backgroundColor: `${meta.color}22`, borderColor: `${meta.color}55` },
+                                      ]}
+                                    >
+                                      <Ionicons name={meta.icon} size={15} color={meta.color} />
+                                    </View>
+                                    <View style={styles.groundTransportTitleWrap}>
+                                      <Text style={styles.transitRouteName} numberOfLines={1}>
+                                        {item.title}
+                                      </Text>
+                                      <Text style={[styles.groundTransportLocation, { color: meta.color }]} numberOfLines={1}>
+                                        {meta.tag} · {item.location}
+                                      </Text>
+                                    </View>
+                                    {item.coordinate ? (
+                                      <Ionicons name="navigate-outline" size={15} color={theme.colors.textMuted} />
+                                    ) : null}
+                                  </View>
+
+                                  <Text style={styles.transitRouteDesc}>{item.details}</Text>
+
+                                  {item.routes && item.routes.length > 0 ? (
+                                    <View style={styles.groundRouteChipRow}>
+                                      {item.routes.map((routeLabel) => (
+                                        <View key={routeLabel} style={styles.groundRouteChip}>
+                                          <Text style={styles.groundRouteChipText}>{routeLabel}</Text>
+                                        </View>
+                                      ))}
+                                    </View>
+                                  ) : null}
                                 </TouchableOpacity>
                               );
                             })}
@@ -6803,6 +6885,55 @@ const createStyles = (theme: AppTheme, isDark: boolean) =>
       color: theme.colors.textMuted,
       fontSize: 11.5,
       lineHeight: 16,
+    },
+    groundTransportCard: {
+      gap: 7,
+      padding: 12,
+      borderRadius: 15,
+      borderWidth: 1,
+      borderColor: isDark ? 'rgba(255, 255, 255, 0.13)' : 'rgba(0, 0, 0, 0.08)',
+      backgroundColor: isDark ? 'rgba(255, 255, 255, 0.055)' : 'rgba(0, 0, 0, 0.03)',
+    },
+    groundTransportHeader: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 10,
+    },
+    groundTransportIconWrap: {
+      width: 30,
+      height: 30,
+      borderRadius: 10,
+      borderWidth: 1,
+      alignItems: 'center',
+      justifyContent: 'center',
+      flexShrink: 0,
+    },
+    groundTransportTitleWrap: {
+      flex: 1,
+      gap: 2,
+    },
+    groundTransportLocation: {
+      fontSize: 10.8,
+      fontWeight: '800',
+    },
+    groundRouteChipRow: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      gap: 6,
+      marginTop: 2,
+    },
+    groundRouteChip: {
+      paddingHorizontal: 8,
+      paddingVertical: 4,
+      borderRadius: 999,
+      borderWidth: 1,
+      borderColor: isDark ? 'rgba(255, 255, 255, 0.16)' : 'rgba(15, 23, 42, 0.12)',
+      backgroundColor: isDark ? 'rgba(255, 255, 255, 0.07)' : 'rgba(15, 23, 42, 0.05)',
+    },
+    groundRouteChipText: {
+      color: theme.colors.text,
+      fontSize: 10.5,
+      fontWeight: '700',
     },
     selectorModalOverlay: {
       flex: 1,

@@ -7,7 +7,7 @@ import { AppTheme } from '../theme/theme';
 import { CrewLocation, Coordinates, LocationType } from '../types/locations';
 import { Alert } from '../types/alerts';
 import { runtimeConfig } from '../config/runtime';
-import { AirportTransitRoute } from '../data/airportHubLayouts';
+import { AirportTransitRoute, isUtilityNavigationSpot } from '../data/airportHubLayouts';
 
 // Set Mapbox access token dynamically from validated environment config
 const mapboxToken = runtimeConfig.mapboxAccessToken;
@@ -267,23 +267,25 @@ export function CrewMapboxView({
 
   const getSpotDotColor = (loc: CrewLocation): string => {
     if (loc.id === selectedLocationId) return '#E066FF';
-    if (loc.isCrewFavorite) return '#FFD166';
+    if (isUtilityNavigationSpot(loc)) return '#94A3B8';
+    if (loc.airportCoreKind === 'BAGGAGE') return '#FB923C';
+    if (loc.airportCoreKind === 'SHUTTLE' || loc.airportCoreKind === 'GROUND') return '#38BDF8';
     if (loc.airportCoreKind === 'SECURITY') return '#FF6B6B';
     if (loc.type === LocationType.COFFEE) return '#F59E0B';
     if (loc.type === LocationType.RESTAURANT) return '#10B981';
-    if (loc.type === LocationType.LOUNGE) return '#FFD166';
     if (loc.type === LocationType.SHOPPING) return '#C084FC';
-    if (loc.airportCoreKind === 'SHUTTLE' || loc.airportCoreKind === 'GROUND') return '#38BDF8';
+    if (loc.type === LocationType.LOUNGE || loc.isCrewFavorite) return '#FFD166';
     return '#72DDE1';
   };
 
   const getSpotSortPriority = (loc: CrewLocation): number => {
     if (loc.id === selectedLocationId) return 1;
+    if (isUtilityNavigationSpot(loc)) return 9;
     if (loc.airportCoreKind === 'SHUTTLE' || loc.airportCoreKind === 'GROUND') return 2;
-    if (loc.isCrewFavorite) return 3;
+    if (loc.airportCoreKind === 'BAGGAGE' || loc.isCrewFavorite) return 3;
     if (loc.type === LocationType.COFFEE || loc.type === LocationType.RESTAURANT) return 4;
-    if (loc.airportCoreKind === 'SECURITY' || loc.type === LocationType.LOUNGE) return 5;
-    if (loc.type === LocationType.SHOPPING) return 6;
+    if (loc.type === LocationType.SHOPPING) return 5;
+    if (loc.airportCoreKind === 'SECURITY' || loc.type === LocationType.LOUNGE) return 6;
     return 7;
   };
 
@@ -331,29 +333,36 @@ export function CrewMapboxView({
           Number.isFinite(loc.coordinate.latitude) &&
           Number.isFinite(loc.coordinate.longitude)
       )
-      .map((loc) => ({
-        type: 'Feature' as const,
-        id: loc.id,
-        properties: {
+      .map((loc) => {
+        const isUtil = isUtilityNavigationSpot(loc);
+        return {
+          type: 'Feature' as const,
           id: loc.id,
-          name: loc.shortLabel || loc.name,
-          color: getSpotDotColor(loc),
-          isSelected: loc.id === selectedLocationId ? 1 : 0,
-          isPrimarySpot:
-            loc.airportCoreKind === 'SHUTTLE' ||
-            loc.airportCoreKind === 'GROUND' ||
-            loc.type === LocationType.RESTAURANT ||
-            loc.type === LocationType.COFFEE ||
-            loc.type === LocationType.LOUNGE
-              ? 1
-              : 0,
-          sortKey: getSpotSortPriority(loc),
-        },
-        geometry: {
-          type: 'Point' as const,
-          coordinates: [loc.coordinate.longitude, loc.coordinate.latitude],
-        },
-      }));
+          properties: {
+            id: loc.id,
+            name: loc.shortLabel || loc.name,
+            color: getSpotDotColor(loc),
+            isSelected: loc.id === selectedLocationId ? 1 : 0,
+            isUtility: isUtil ? 1 : 0,
+            isPrimarySpot:
+              !isUtil &&
+              (loc.airportCoreKind === 'SHUTTLE' ||
+                loc.airportCoreKind === 'GROUND' ||
+                loc.airportCoreKind === 'BAGGAGE' ||
+                loc.type === LocationType.RESTAURANT ||
+                loc.type === LocationType.COFFEE ||
+                loc.type === LocationType.SHOPPING ||
+                loc.type === LocationType.LOUNGE)
+                ? 1
+                : 0,
+            sortKey: getSpotSortPriority(loc),
+          },
+          geometry: {
+            type: 'Point' as const,
+            coordinates: [loc.coordinate.longitude, loc.coordinate.latitude],
+          },
+        };
+      });
 
     return {
       type: 'FeatureCollection' as const,
@@ -857,23 +866,40 @@ export function CrewMapboxView({
                 'case',
                 ['==', ['get', 'isSelected'], 1],
                 10,
+                ['==', ['get', 'isUtility'], 1],
+                5.2,
                 ['==', ['get', 'isPrimarySpot'], 1],
-                8,
-                6.5,
+                7.8,
+                6.2,
               ],
-              circleStrokeWidth: 2,
+              circleStrokeWidth: [
+                'case',
+                ['==', ['get', 'isUtility'], 1],
+                1.4,
+                2,
+              ],
               circleStrokeColor: '#FFFFFF',
-              circleOpacity: 0.98,
+              circleOpacity: [
+                'case',
+                ['==', ['get', 'isUtility'], 1],
+                0.85,
+                0.98,
+              ],
             }}
           />
           <Mapbox.SymbolLayer
             id="airportFloorSpotsLabels"
             slot="top"
-            minZoomLevel={13.6}
+            minZoomLevel={13.2}
             style={{
               textField: ['get', 'name'],
               symbolSortKey: ['get', 'sortKey'],
-              textSize: 11,
+              textSize: [
+                'case',
+                ['==', ['get', 'isUtility'], 1],
+                9.5,
+                11,
+              ],
               textFont: ['DIN Pro Bold', 'Arial Unicode MS Bold'],
               textOffset: [0, 1.3],
               textAnchor: 'top',
