@@ -99,6 +99,12 @@ const createOperationalSignals = (
   const criticalAlerts = alerts.filter((alert) => alert.isCritical || alert.type === AlertType.SAFETY).length;
   const alertUrgency: OpsUrgency = criticalAlerts >= 2 ? 'critical' : criticalAlerts === 1 ? 'watch' : 'normal';
 
+  const primaryTsaWait =
+    tsaUpdates[0]?.waitTimeMins ??
+    (airportStatus.tsaWaitTimeMins != null && airportStatus.tsaWaitTimeMins > 0
+      ? airportStatus.tsaWaitTimeMins
+      : null);
+
   return [
     {
       id: 'faa-flow',
@@ -110,7 +116,7 @@ const createOperationalSignals = (
     {
       id: 'tsa-flow',
       label: 'TSA/KCM',
-      value: airportStatus.tsaWaitTimeMins != null ? `${airportStatus.tsaWaitTimeMins} min` : 'Live unavailable',
+      value: primaryTsaWait != null ? `${primaryTsaWait} min` : 'Check live',
       urgency: tsaUrgency,
       detail:
         tsaUpdates[0]?.terminal
@@ -150,6 +156,44 @@ const getAirportInfo = (airportCode: string) => {
   return AIRPORT_DIRECTORY[normalized] || fallback;
 };
 
+const applyLiveTsaToSnapshot = async (
+  airportStatus: AirportStatus,
+  existingTsaUpdates: unknown[],
+  airportCode: string
+): Promise<{ tsaUpdates: TSAUpdate[]; airportStatus: AirportStatus }> => {
+  const normalizedExisting = TSAService.normalizeUpdates(existingTsaUpdates || [], airportCode);
+  const liveTsaUpdates = await TSAService.getLatestUpdates(airportCode).catch((error) => {
+    console.warn('Live TSA refresh unavailable while hydrating ops snapshot:', error);
+    return [] as TSAUpdate[];
+  });
+
+  const effectiveTsaUpdates =
+    liveTsaUpdates.length > 0
+      ? dedupeLatestTsa(TSAService.normalizeUpdates(liveTsaUpdates, airportCode), airportCode).slice(0, 4)
+      : dedupeLatestTsa(normalizedExisting, airportCode).slice(0, 4);
+
+  const fallbackWait =
+    airportStatus.tsaWaitTimeMins != null && airportStatus.tsaWaitTimeMins > 0
+      ? airportStatus.tsaWaitTimeMins
+      : null;
+
+  const updatedAirportStatus: AirportStatus = {
+    ...airportStatus,
+    tsaWaitTimeMins:
+      effectiveTsaUpdates.length > 0 ? effectiveTsaUpdates[0].waitTimeMins : fallbackWait,
+    tsaSourceType: effectiveTsaUpdates[0]?.sourceType || airportStatus.tsaSourceType || 'historical',
+    tsaSourceLabel:
+      effectiveTsaUpdates[0]?.sourceLabel || airportStatus.tsaSourceLabel || 'Live unavailable',
+    tsaConfidenceScore:
+      effectiveTsaUpdates[0]?.confidenceScore || airportStatus.tsaConfidenceScore || 0,
+  };
+
+  return {
+    tsaUpdates: effectiveTsaUpdates,
+    airportStatus: updatedAirportStatus,
+  };
+};
+
 const getCachedSnapshot = async (airportCode: string): Promise<CrewOpsSnapshot | null> => {
   try {
     const { data, error } = await supabase
@@ -167,43 +211,23 @@ const getCachedSnapshot = async (airportCode: string): Promise<CrewOpsSnapshot |
     if (!hasUsableWeather(snapshot.weather)) {
       return null;
     }
-    const normalizedTsaUpdates = TSAService.normalizeUpdates(
+
+    const hydratedTsa = await applyLiveTsaToSnapshot(
+      snapshot.airportStatus,
       (snapshot as { tsaUpdates?: unknown[] }).tsaUpdates || [],
       airportCode
     );
-    const liveTsaUpdates = await TSAService.getLatestUpdates(airportCode).catch((error) => {
-      console.warn('Live TSA refresh unavailable while hydrating cached ops snapshot:', error);
-      return [] as TSAUpdate[];
-    });
-    const effectiveTsaUpdates =
-      liveTsaUpdates.length > 0
-        ? dedupeLatestTsa(TSAService.normalizeUpdates(liveTsaUpdates, airportCode), airportCode).slice(0, 3)
-        : normalizedTsaUpdates;
-    const normalizedAirportStatus: AirportStatus = {
-      ...snapshot.airportStatus,
-      tsaWaitTimeMins:
-        effectiveTsaUpdates.length > 0
-          ? Math.round(
-              effectiveTsaUpdates.reduce((total, update) => total + update.waitTimeMins, 0) /
-                effectiveTsaUpdates.length
-            )
-          : snapshot.airportStatus.tsaWaitTimeMins ?? null,
-      tsaSourceType: effectiveTsaUpdates[0]?.sourceType || snapshot.airportStatus.tsaSourceType || 'historical',
-      tsaSourceLabel: effectiveTsaUpdates[0]?.sourceLabel || snapshot.airportStatus.tsaSourceLabel || 'Live unavailable',
-      tsaConfidenceScore:
-        effectiveTsaUpdates[0]?.confidenceScore || snapshot.airportStatus.tsaConfidenceScore || 0,
-    };
 
     return {
       ...snapshot,
-      airportStatus: normalizedAirportStatus,
-      tsaUpdates: effectiveTsaUpdates,
+      airportStatus: hydratedTsa.airportStatus,
+      tsaUpdates: hydratedTsa.tsaUpdates,
       operationalSignals: createOperationalSignals(
-        normalizedAirportStatus,
+        hydratedTsa.airportStatus,
         snapshot.weather,
         snapshot.weatherAlerts || [],
         snapshot.headlineAlerts || [],
-        effectiveTsaUpdates
+        hydratedTsa.tsaUpdates
       ),
     };
   } catch (error) {
@@ -320,23 +344,28 @@ export const OpsIntelService = {
 
       if (!error && data?.ok && data?.snapshots?.[airportCode]) {
         const snapshot = data.snapshots[airportCode];
+        const hydratedTsa = await applyLiveTsaToSnapshot(
+          snapshot.airportStatus,
+          snapshot.tsaUpdates || [],
+          airportCode
+        );
         return {
           airportCode,
           airportName: airportInfo.name,
           icao: airportInfo.icao,
           collectedAt: snapshot.collectedAt || new Date().toISOString(),
-          airportStatus: snapshot.airportStatus,
+          airportStatus: hydratedTsa.airportStatus,
           weather: snapshot.weather,
           weatherAlerts: snapshot.weatherAlerts || [],
-          tsaUpdates: snapshot.tsaUpdates || [],
+          tsaUpdates: hydratedTsa.tsaUpdates,
           headlineAlerts: snapshot.headlineAlerts || [],
           flightBoard: snapshot.flightBoard || [],
           operationalSignals: createOperationalSignals(
-            snapshot.airportStatus,
+            hydratedTsa.airportStatus,
             snapshot.weather,
             snapshot.weatherAlerts || [],
             snapshot.headlineAlerts || [],
-            snapshot.tsaUpdates || []
+            hydratedTsa.tsaUpdates
           ),
         };
       }
@@ -373,21 +402,33 @@ export const OpsIntelService = {
       .slice()
       .sort((left, right) => Number(Boolean(right.isCritical)) - Number(Boolean(left.isCritical)))
       .slice(0, 3);
-    const currentAirportTsa = dedupeLatestTsa(TSAService.normalizeUpdates(tsaUpdates, airportCode), airportCode).slice(0, 3);
+    const currentAirportTsa = dedupeLatestTsa(TSAService.normalizeUpdates(tsaUpdates, airportCode), airportCode).slice(0, 4);
+    const hydratedAirportStatus: AirportStatus = {
+      ...effectiveAirportStatus,
+      tsaWaitTimeMins:
+        currentAirportTsa[0]?.waitTimeMins ??
+        (effectiveAirportStatus.tsaWaitTimeMins != null && effectiveAirportStatus.tsaWaitTimeMins > 0
+          ? effectiveAirportStatus.tsaWaitTimeMins
+          : null),
+      tsaSourceType: currentAirportTsa[0]?.sourceType || effectiveAirportStatus.tsaSourceType || 'historical',
+      tsaSourceLabel: currentAirportTsa[0]?.sourceLabel || effectiveAirportStatus.tsaSourceLabel || 'Live unavailable',
+      tsaConfidenceScore:
+        currentAirportTsa[0]?.confidenceScore || effectiveAirportStatus.tsaConfidenceScore || 0,
+    };
 
     return {
       airportCode,
       airportName: airportInfo.name,
       icao: airportInfo.icao,
       collectedAt: new Date().toISOString(),
-      airportStatus: effectiveAirportStatus,
+      airportStatus: hydratedAirportStatus,
       weather,
       weatherAlerts,
       tsaUpdates: currentAirportTsa,
       headlineAlerts,
       flightBoard: flightBoardResponse.flights,
       operationalSignals: createOperationalSignals(
-        effectiveAirportStatus,
+        hydratedAirportStatus,
         weather,
         weatherAlerts,
         headlineAlerts,

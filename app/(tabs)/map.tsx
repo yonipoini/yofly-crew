@@ -29,6 +29,9 @@ import { Alert } from '../../src/types/alerts';
 import { PostAlertModal } from '../../src/components/PostAlertModal';
 import mcoRealPlaces from '../../src/services/mcoRealPlaces.json';
 import { FlightTrackerModal } from '../../src/components/FlightTrackerModal';
+import { TSAReportModal } from '../../src/components/TSAReportModal';
+import { TSAService } from '../../src/services/TSAService';
+import { TSAStatus, TSAUpdate } from '../../src/types/tsa';
 import { matchLocationQuery } from '../../src/utils/searchMatcher';
 import { useResponsiveLayout } from '../../src/hooks/useResponsiveLayout';
 import { runtimeConfig } from '../../src/config/runtime';
@@ -1407,6 +1410,22 @@ export default function MapScreen() {
 
   const [isDirectoryExpanded, setIsDirectoryExpanded] = useState(false);
   const [isTerminalSelectorVisible, setIsTerminalSelectorVisible] = useState(false);
+  const [mapTsaUpdates, setMapTsaUpdates] = useState<TSAUpdate[]>([]);
+  const [isTsaModalVisible, setIsTsaModalVisible] = useState(false);
+  const [isTsaReportModalVisible, setIsTsaReportModalVisible] = useState(false);
+  const openExternalSecurityUrl = useCallback(async (url: string) => {
+    try {
+      const nativeWebBrowser =
+        Platform.OS !== 'web' ? (globalThis as any)?.expo?.modules?.ExpoWebBrowser : null;
+      if (nativeWebBrowser && typeof nativeWebBrowser.openBrowserAsync === 'function') {
+        await nativeWebBrowser.openBrowserAsync(url);
+        return;
+      }
+    } catch {
+      // Fall through to Linking.openURL
+    }
+    await Linking.openURL(url).catch(() => {});
+  }, []);
   const [terminalSheetTab, setTerminalSheetTab] = useState<'ALL' | 'TERMINALS' | 'RAIL' | 'BUS_SHUTTLE' | 'RIDESHARE_CAR'>('ALL');
   const [collapsedTerminalSections, setCollapsedTerminalSections] = useState<Record<string, boolean>>({});
   const toggleTerminalSection = useCallback((sectionKey: string, defaultCollapsed = false) => {
@@ -1484,6 +1503,30 @@ export default function MapScreen() {
   useEffect(() => {
     setTerminalSheetTab('ALL');
     setCollapsedTerminalSections({});
+  }, [activeAirportCode]);
+
+  useEffect(() => {
+    let active = true;
+    const loadMapTsa = async () => {
+      try {
+        const updates = await TSAService.getLatestUpdates(activeAirportCode);
+        if (active) {
+          setMapTsaUpdates(updates);
+        }
+      } catch {
+        // Keep previous updates on transient failure
+      }
+    };
+
+    void loadMapTsa();
+    const subscription = TSAService.subscribeToUpdates(() => {
+      void loadMapTsa();
+    });
+
+    return () => {
+      active = false;
+      subscription?.unsubscribe?.();
+    };
   }, [activeAirportCode]);
   const activeAirportCenter = useMemo(
     () => getAirportCoordinates(activeAirportCode) || DEFAULT_CENTER,
@@ -4781,6 +4824,201 @@ export default function MapScreen() {
         airportCenter={activeAirportCenter}
         theme={theme}
         isDark={isDark}
+      />
+
+      {displayMode === 'AIRPORT' && !isNavigating ? (() => {
+        const primaryTsa = mapTsaUpdates[0];
+        const statusColor = !primaryTsa
+          ? theme.colors.textMuted
+          : primaryTsa.status === TSAStatus.CRITICAL
+            ? '#EF4444'
+            : primaryTsa.status === TSAStatus.BUSY
+              ? '#FF9500'
+              : primaryTsa.status === TSAStatus.MODERATE
+                ? '#FACC15'
+                : '#10B981';
+
+        return (
+          <TouchableOpacity
+            style={[
+              styles.floatingTsaPill,
+              { top: activeHubLayout ? hubTop + 106 : hubTop + 60 },
+            ]}
+            activeOpacity={0.85}
+            onPress={() => setIsTsaModalVisible(true)}
+          >
+            {Platform.OS === 'ios' ? (
+              <BlurView intensity={65} tint={isDark ? 'dark' : 'light'} style={StyleSheet.absoluteFill} />
+            ) : null}
+            <View style={[styles.floatingTsaDot, { backgroundColor: statusColor }]} />
+            <Ionicons name="shield-checkmark-outline" size={13} color={statusColor} />
+            <Text style={styles.floatingTsaLabel}>TSA</Text>
+            <Text style={[styles.floatingTsaWait, { color: statusColor }]}>
+              {primaryTsa ? `${primaryTsa.waitTimeMins}m` : '—'}
+            </Text>
+            <Ionicons name="expand-outline" size={11} color={theme.colors.textMuted} />
+          </TouchableOpacity>
+        );
+      })() : null}
+
+      <Modal
+        visible={isTsaModalVisible}
+        animationType="slide"
+        presentationStyle="fullScreen"
+        onRequestClose={() => setIsTsaModalVisible(false)}
+      >
+        {(() => {
+          const primaryTsa = mapTsaUpdates[0];
+          const officialSecurityLink = TSAService.getOfficialSecurityUrl(activeAirportCode);
+          const statusColor = !primaryTsa
+            ? theme.colors.accent
+            : primaryTsa.status === TSAStatus.CRITICAL
+              ? '#EF4444'
+              : primaryTsa.status === TSAStatus.BUSY
+                ? '#FF9500'
+                : primaryTsa.status === TSAStatus.MODERATE
+                  ? '#FACC15'
+                  : '#10B981';
+          const statusText = !primaryTsa
+            ? 'Checking'
+            : primaryTsa.status === TSAStatus.CRITICAL
+              ? 'Very Busy'
+              : primaryTsa.status === TSAStatus.BUSY
+                ? 'Busy'
+                : primaryTsa.status === TSAStatus.MODERATE
+                  ? 'Moderate'
+                  : 'Clear';
+
+          return (
+            <View style={[styles.tsaFullModalContainer, { paddingTop: insets.top + 8, paddingBottom: insets.bottom + 16 }]}>
+              <View style={styles.tsaFullModalHeader}>
+                <View style={{ flex: 1, paddingRight: 12 }}>
+                  <Text style={styles.tsaFullModalTitle}>{activeAirportCode} Security & TSA</Text>
+                  <Text style={styles.tsaFullModalSubtitle} numberOfLines={1}>
+                    {activeAirportName}
+                  </Text>
+                </View>
+                <TouchableOpacity
+                  style={styles.tsaFullModalCloseBtn}
+                  onPress={() => setIsTsaModalVisible(false)}
+                >
+                  <Ionicons name="close" size={20} color={theme.colors.text} />
+                </TouchableOpacity>
+              </View>
+
+              <ScrollView
+                style={{ flex: 1 }}
+                contentContainerStyle={styles.tsaFullModalBody}
+                showsVerticalScrollIndicator={false}
+              >
+                <View style={[styles.tsaHeroCard, { borderColor: `${statusColor}55` }]}>
+                  <View style={styles.tsaHeroTopRow}>
+                    <View style={[styles.tsaHeroBadge, { backgroundColor: `${statusColor}22`, borderColor: `${statusColor}55` }]}>
+                      <View style={[styles.floatingTsaDot, { backgroundColor: statusColor }]} />
+                      <Text style={[styles.tsaHeroBadgeText, { color: statusColor }]}>{statusText}</Text>
+                    </View>
+                    <Text style={styles.tsaHeroMeta}>
+                      {primaryTsa ? `${primaryTsa.confidenceScore}% confidence` : 'Live feed'}
+                    </Text>
+                  </View>
+
+                  <View style={styles.tsaHeroWaitRow}>
+                    <Text style={[styles.tsaHeroWaitValue, { color: statusColor }]}>
+                      {primaryTsa ? primaryTsa.waitTimeMins : '—'}
+                    </Text>
+                    <Text style={styles.tsaHeroWaitUnit}>min estimated wait</Text>
+                  </View>
+                  <Text style={styles.tsaHeroSub}>
+                    {primaryTsa
+                      ? `${primaryTsa.terminal} · ${primaryTsa.sourceLabel}`
+                      : 'Tap below to check official checkpoints or submit a crew report.'}
+                  </Text>
+                </View>
+
+                <Text style={styles.tsaSectionHeading}>CHECKPOINTS & LANES</Text>
+                {mapTsaUpdates.length > 0 ? (
+                  <View style={styles.tsaCardsList}>
+                    {mapTsaUpdates.map((item) => {
+                      const itemColor =
+                        item.status === TSAStatus.CRITICAL
+                          ? '#EF4444'
+                          : item.status === TSAStatus.BUSY
+                            ? '#FF9500'
+                            : item.status === TSAStatus.MODERATE
+                              ? '#FACC15'
+                              : '#10B981';
+                      return (
+                        <View key={`${item.airportCode}-${item.terminal}`} style={styles.tsaCheckpointCard}>
+                          <View style={{ flex: 1, gap: 3 }}>
+                            <Text style={styles.tsaCheckpointTitle}>{item.terminal}</Text>
+                            <Text style={styles.tsaCheckpointMeta}>
+                              {item.sourceLabel} ·{' '}
+                              {item.sourceType === 'crew'
+                                ? `${item.reportCount} crew report${item.reportCount === 1 ? '' : 's'}`
+                                : `${item.confidenceScore}% conf`}
+                            </Text>
+                          </View>
+                          <View style={[styles.tsaCheckpointWaitPill, { backgroundColor: `${itemColor}20`, borderColor: `${itemColor}55` }]}>
+                            <Text style={[styles.tsaCheckpointWaitText, { color: itemColor }]}>
+                              {item.waitTimeMins} min
+                            </Text>
+                          </View>
+                        </View>
+                      );
+                    })}
+                  </View>
+                ) : (
+                  <View style={styles.tsaCheckpointCard}>
+                    <Text style={styles.tsaCheckpointMeta}>
+                      No checkpoint estimates loaded yet for {activeAirportCode}.
+                    </Text>
+                  </View>
+                )}
+
+                <View style={styles.tsaModalActions}>
+                  <TouchableOpacity
+                    style={[styles.tsaPrimaryActionBtn, { backgroundColor: theme.colors.primary }]}
+                    activeOpacity={0.85}
+                    onPress={() => setIsTsaReportModalVisible(true)}
+                  >
+                    <Ionicons name="megaphone-outline" size={18} color="#FFFFFF" />
+                    <Text style={styles.tsaPrimaryActionText}>Report TSA / KCM Wait</Text>
+                  </TouchableOpacity>
+
+                  <TouchableOpacity
+                    style={styles.tsaSecondaryActionBtn}
+                    activeOpacity={0.85}
+                    onPress={() => void openExternalSecurityUrl(officialSecurityLink.url)}
+                  >
+                    <Ionicons name="shield-checkmark-outline" size={18} color={theme.colors.accent} />
+                    <Text style={styles.tsaSecondaryActionText}>{officialSecurityLink.label}</Text>
+                    <Ionicons name="open-outline" size={15} color={theme.colors.textMuted} />
+                  </TouchableOpacity>
+                </View>
+
+                <Text style={styles.tsaModalAttribution}>
+                  Crew reports take top priority · Estimates via SecurityWaitTimes (CC BY 4.0)
+                </Text>
+              </ScrollView>
+            </View>
+          );
+        })()}
+      </Modal>
+
+      <TSAReportModal
+        visible={isTsaReportModalVisible}
+        onClose={() => setIsTsaReportModalVisible(false)}
+        airport={activeAirportCode}
+        onReport={async (status, mins) => {
+          try {
+            await TSAService.reportWaitTime(activeAirportCode, 'KCM / Checkpoint', mins, status);
+            const refreshed = await TSAService.getLatestUpdates(activeAirportCode);
+            setMapTsaUpdates(refreshed);
+            RNAlert.alert('Report Submitted', 'Thank you! Your TSA/KCM wait report is now live.');
+          } catch (error: any) {
+            RNAlert.alert('Report Failed', error?.message || 'Please sign in as verified crew to report.');
+          }
+        }}
       />
 
       {displayMode === 'AIRPORT' && (
@@ -8216,5 +8454,212 @@ const createStyles = (theme: AppTheme, isDark: boolean) =>
       alignItems: 'center',
       gap: 10,
       position: 'relative',
+    },
+    floatingTsaPill: {
+      position: 'absolute',
+      left: 16,
+      zIndex: 1000,
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 5,
+      overflow: 'hidden',
+      paddingHorizontal: 10,
+      paddingVertical: 6,
+      borderRadius: 16,
+      borderWidth: 1,
+      borderColor: isDark ? 'rgba(255, 255, 255, 0.2)' : 'rgba(15, 23, 42, 0.12)',
+      backgroundColor: isDark ? 'rgba(18, 20, 32, 0.68)' : 'rgba(255, 255, 255, 0.88)',
+      shadowColor: '#000',
+      shadowOffset: { width: 0, height: 6 },
+      shadowOpacity: 0.25,
+      shadowRadius: 12,
+      elevation: 6,
+    },
+    floatingTsaDot: {
+      width: 7,
+      height: 7,
+      borderRadius: 4,
+    },
+    floatingTsaLabel: {
+      color: theme.colors.text,
+      fontSize: 11.5,
+      fontWeight: '800',
+    },
+    floatingTsaWait: {
+      fontSize: 12,
+      fontWeight: '900',
+    },
+    tsaFullModalContainer: {
+      flex: 1,
+      backgroundColor: theme.colors.background,
+      paddingHorizontal: 18,
+    },
+    tsaFullModalHeader: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      paddingBottom: 14,
+      borderBottomWidth: 1,
+      borderBottomColor: theme.colors.border,
+    },
+    tsaFullModalTitle: {
+      color: theme.colors.text,
+      fontSize: 20,
+      fontWeight: '900',
+    },
+    tsaFullModalSubtitle: {
+      color: theme.colors.textMuted,
+      fontSize: 13,
+      fontWeight: '600',
+      marginTop: 2,
+    },
+    tsaFullModalCloseBtn: {
+      width: 36,
+      height: 36,
+      borderRadius: 18,
+      alignItems: 'center',
+      justifyContent: 'center',
+      backgroundColor: theme.colors.cardSoft,
+      borderWidth: 1,
+      borderColor: theme.colors.border,
+    },
+    tsaFullModalBody: {
+      paddingTop: 18,
+      paddingBottom: 32,
+      gap: 16,
+    },
+    tsaHeroCard: {
+      backgroundColor: theme.colors.cardSoft,
+      borderRadius: 20,
+      borderWidth: 1,
+      padding: 18,
+      gap: 8,
+    },
+    tsaHeroTopRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+    },
+    tsaHeroBadge: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 6,
+      paddingHorizontal: 10,
+      paddingVertical: 4,
+      borderRadius: 999,
+      borderWidth: 1,
+    },
+    tsaHeroBadgeText: {
+      fontSize: 12,
+      fontWeight: '800',
+    },
+    tsaHeroMeta: {
+      color: theme.colors.textMuted,
+      fontSize: 12,
+      fontWeight: '700',
+    },
+    tsaHeroWaitRow: {
+      flexDirection: 'row',
+      alignItems: 'baseline',
+      gap: 8,
+      marginTop: 4,
+    },
+    tsaHeroWaitValue: {
+      fontSize: 44,
+      fontWeight: '900',
+      lineHeight: 48,
+    },
+    tsaHeroWaitUnit: {
+      color: theme.colors.textMuted,
+      fontSize: 14,
+      fontWeight: '700',
+    },
+    tsaHeroSub: {
+      color: theme.colors.textMuted,
+      fontSize: 13,
+      fontWeight: '600',
+    },
+    tsaSectionHeading: {
+      color: theme.colors.textMuted,
+      fontSize: 11.5,
+      fontWeight: '900',
+      letterSpacing: 0.8,
+      marginTop: 4,
+    },
+    tsaCardsList: {
+      gap: 10,
+    },
+    tsaCheckpointCard: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      backgroundColor: theme.colors.cardSoft,
+      borderRadius: 16,
+      borderWidth: 1,
+      borderColor: theme.colors.border,
+      padding: 14,
+      gap: 12,
+    },
+    tsaCheckpointTitle: {
+      color: theme.colors.text,
+      fontSize: 15,
+      fontWeight: '800',
+    },
+    tsaCheckpointMeta: {
+      color: theme.colors.textMuted,
+      fontSize: 12.5,
+      fontWeight: '600',
+    },
+    tsaCheckpointWaitPill: {
+      paddingHorizontal: 12,
+      paddingVertical: 6,
+      borderRadius: 12,
+      borderWidth: 1,
+    },
+    tsaCheckpointWaitText: {
+      fontSize: 14,
+      fontWeight: '900',
+    },
+    tsaModalActions: {
+      gap: 10,
+      marginTop: 4,
+    },
+    tsaPrimaryActionBtn: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: 8,
+      paddingVertical: 14,
+      borderRadius: 14,
+    },
+    tsaPrimaryActionText: {
+      color: '#FFFFFF',
+      fontSize: 14.5,
+      fontWeight: '800',
+    },
+    tsaSecondaryActionBtn: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: 8,
+      paddingHorizontal: 14,
+      paddingVertical: 13,
+      borderRadius: 14,
+      borderWidth: 1,
+      borderColor: theme.colors.border,
+      backgroundColor: theme.colors.cardSoft,
+    },
+    tsaSecondaryActionText: {
+      flex: 1,
+      color: theme.colors.text,
+      fontSize: 13.5,
+      fontWeight: '800',
+    },
+    tsaModalAttribution: {
+      color: theme.colors.textMuted,
+      fontSize: 11,
+      fontWeight: '600',
+      textAlign: 'center',
+      marginTop: 4,
     },
   });

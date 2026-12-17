@@ -1502,7 +1502,7 @@ const createStyles = (theme: AppTheme, isDark: boolean) =>
     zoomControls: {
       position: 'absolute',
       left: 16,
-      top: '21%',
+      top: '25%',
       overflow: 'hidden',
       backgroundColor: isDark ? 'rgba(18, 20, 32, 0.56)' : 'rgba(255, 255, 255, 0.78)',
       borderRadius: 20,
@@ -1537,7 +1537,7 @@ const createStyles = (theme: AppTheme, isDark: boolean) =>
     actionControls: {
       position: 'absolute',
       left: 16,
-      top: '38%',
+      top: '42%',
       gap: 8,
       zIndex: 1000,
       alignItems: 'flex-start',
