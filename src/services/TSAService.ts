@@ -5,7 +5,51 @@ import { CrewAccessService } from './CrewAccessService';
 
 const CREW_FRESHNESS_WINDOW_MINS = 120;
 const DEFAULT_PARTNER_CONFIDENCE = 64;
-const UPDATE_CACHE_TTL_MS = 90 * 1000;
+const UPDATE_CACHE_TTL_MS = 180 * 1000;
+const SECURITY_WAIT_TIMES_URL = 'https://securitywaittimes.com/wp-json/swt/v1/wait';
+
+const OFFICIAL_SECURITY_URLS: Record<string, string> = {
+  MCO: 'https://flymco.com/security/',
+  ATL: 'https://www.atl.com/times/',
+  JFK: 'https://www.jfkairport.com/',
+  LGA: 'https://www.laguardiaairport.com/',
+  EWR: 'https://www.newarkairport.com/',
+  DFW: 'https://www.dfwairport.com/security/',
+  DEN: 'https://www.flydenver.com/security/',
+  ORD: 'https://www.flychicago.com/ohare/myflight/security/pages/default.aspx',
+  LAX: 'https://www.flylax.com/lax-traffic-and-ground-transportation',
+  CLT: 'https://www.cltairport.com/airport-info/security/',
+  PHX: 'https://www.skyharbor.com/flying-from-phx/security/',
+  SEA: 'https://www.portseattle.org/sea-tac/security',
+  MIA: 'https://www.miami-airport.com/tsa-waittimes.asp',
+  MSP: 'https://www.mspairport.com/airport/security-screening',
+  BOS: 'https://www.massport.com/logan-airport/at-the-airport/security',
+  IAH: 'https://www.fly2houston.com/iah/security',
+  HOU: 'https://www.fly2houston.com/hou/security',
+  LAS: 'https://www.harryreidairport.com/TravelerInfo/Security',
+  SFO: 'https://www.flysfo.com/passengers/travel-tips/security',
+  BWI: 'https://bwiairport.com/flying-with-us/security/',
+  PHL: 'https://www.phl.org/at-phl/security',
+  DTW: 'https://www.metroairport.com/at-dtw/security',
+  PDX: 'https://www.flypdx.com/',
+  FLL: 'https://www.broward.org/Airport/passengers/Pages/Security.aspx',
+  TPA: 'https://www.tampaairport.com/security',
+  SAN: 'https://www.san.org/At-the-Airport/Security',
+  AUS: 'https://www.austintexas.gov/department/austin-bergstrom-international-airport',
+  BNA: 'https://flynashville.com/at-bna/security',
+  SLC: 'https://slcairport.com/airport-services/security/',
+  DCA: 'https://www.flyreagan.com/travel-information/security-information',
+  IAD: 'https://www.flydulles.com/travel-information/security-information',
+};
+
+const parseSwtTimestamp = (raw?: unknown): string => {
+  if (typeof raw !== 'string' || !raw.trim()) {
+    return new Date().toISOString();
+  }
+  const normalized = raw.includes('T') ? raw : `${raw.trim().replace(' ', 'T')}Z`;
+  const parsed = Date.parse(normalized);
+  return Number.isNaN(parsed) ? new Date().toISOString() : new Date(parsed).toISOString();
+};
 
 type CachedTsaUpdates = {
   expiresAt: number;
@@ -108,7 +152,7 @@ const normalizeUpdate = (input: TsaRawInput, fallbackAirportCode?: string): TSAU
 
   const timestamp = input.timestamp || input.observedAt || input.created_at || new Date().toISOString();
   const sourceType = normalizeSourceType(typeof input.sourceType === 'string' ? input.sourceType : undefined);
-  if (sourceType !== 'crew' && waitTimeMins <= 0) {
+  if (waitTimeMins < 0) {
     return null;
   }
   const reportCount = Math.max(1, Number(input.reportCount ?? input.report_count ?? 1));
@@ -139,8 +183,8 @@ const normalizeUpdate = (input: TsaRawInput, fallbackAirportCode?: string): TSAU
 
 const scoreUpdate = (update: TSAUpdate) => {
   const sourceWeight: Record<TSASourceType, number> = {
+    crew: 450,
     official: 400,
-    crew: 300,
     partner: 200,
     historical: 100,
   };
@@ -205,7 +249,15 @@ const fetchCrewUpdates = async (airportCode?: string): Promise<TSAUpdate[]> => {
   const grouped = new Map<string, TsaRawInput[]>();
   const freshestAllowed = Date.now() - CREW_FRESHNESS_WINDOW_MINS * 60 * 1000;
 
-  (data || []).forEach((row) => {
+  (
+    (data || []) as Array<{
+      airport_code: string;
+      terminal: string;
+      wait_time_mins: number;
+      status: string;
+      created_at: string;
+    }>
+  ).forEach((row) => {
     const timestamp = new Date(row.created_at).getTime();
     if (Number.isNaN(timestamp) || timestamp < freshestAllowed) {
       return;
@@ -273,7 +325,96 @@ const parsePartnerPayload = (payload: unknown, airportCode: string): TSAUpdate[]
     .filter((update): update is TSAUpdate => Boolean(update));
 };
 
+const fetchSecurityWaitTimesUpdates = async (airportCode: string): Promise<TSAUpdate[]> => {
+  try {
+    const response = await fetch(
+      `${SECURITY_WAIT_TIMES_URL}?iata=${encodeURIComponent(airportCode)}`,
+      { headers: { Accept: 'application/json' } }
+    );
+    if (!response.ok) {
+      return [];
+    }
+    const payload = (await response.json()) as {
+      airport?: {
+        iata?: string;
+        standard_minutes?: number | null;
+        precheck_minutes?: number | null;
+        measurement?: string | null;
+        precheck_measurement?: string | null;
+        updated_at?: string | null;
+      };
+    };
+    const airport = payload?.airport;
+    if (!airport) {
+      return [];
+    }
+
+    const timestamp = parseSwtTimestamp(airport.updated_at);
+    const results: TSAUpdate[] = [];
+
+    if (
+      typeof airport.standard_minutes === 'number' &&
+      Number.isFinite(airport.standard_minutes) &&
+      airport.standard_minutes >= 0 &&
+      airport.measurement !== 'unavailable'
+    ) {
+      const isLive = airport.measurement === 'live';
+      const normalized = normalizeUpdate(
+        {
+          airportCode,
+          terminal: 'Standard Lanes',
+          waitTimeMins: airport.standard_minutes,
+          timestamp,
+          reportCount: 1,
+          sourceType: isLive ? 'official' : 'historical',
+          sourceLabel: isLive ? 'Official airport sensor' : 'SecurityWaitTimes est.',
+          providerId: isLive ? 'live' : 'swt',
+          confidenceScore: isLive ? 88 : 72,
+          isFallback: !isLive,
+        },
+        airportCode
+      );
+      if (normalized) results.push(normalized);
+    }
+
+    if (
+      typeof airport.precheck_minutes === 'number' &&
+      Number.isFinite(airport.precheck_minutes) &&
+      airport.precheck_minutes >= 0 &&
+      airport.precheck_measurement !== 'unavailable'
+    ) {
+      const isLive = airport.precheck_measurement === 'live';
+      const normalized = normalizeUpdate(
+        {
+          airportCode,
+          terminal: 'TSA PreCheck',
+          waitTimeMins: airport.precheck_minutes,
+          timestamp,
+          reportCount: 1,
+          sourceType: isLive ? 'official' : 'historical',
+          sourceLabel: isLive ? 'Live PreCheck sensor' : 'PreCheck estimate',
+          providerId: isLive ? 'live' : 'swt',
+          confidenceScore: isLive ? 88 : 70,
+          isFallback: !isLive,
+        },
+        airportCode
+      );
+      if (normalized) results.push(normalized);
+    }
+
+    return results;
+  } catch (error) {
+    console.warn('SecurityWaitTimes public feed unavailable:', error);
+    return [];
+  }
+};
+
 const fetchPartnerUpdates = async (airportCode: string): Promise<TSAUpdate[]> => {
+  const swtUpdates = await fetchSecurityWaitTimesUpdates(airportCode);
+  if (swtUpdates.length > 0) {
+    return swtUpdates;
+  }
+
   if (runtimeConfig.tsaEstimateEndpoint) {
     try {
       const response = await fetch(
@@ -307,6 +448,27 @@ const fetchPartnerUpdates = async (airportCode: string): Promise<TSAUpdate[]> =>
 };
 
 export const TSAService = {
+  getOfficialSecurityUrl(airportCode: string): {
+    url: string;
+    label: string;
+    isOfficialAirport: boolean;
+  } {
+    const code = airportCode.trim().toUpperCase();
+    const officialUrl = OFFICIAL_SECURITY_URLS[code];
+    if (officialUrl) {
+      return {
+        url: officialUrl,
+        label: `${code} Official Live Checkpoints & Parking`,
+        isOfficialAirport: true,
+      };
+    }
+    return {
+      url: `https://securitywaittimes.com/airport/${code.toLowerCase()}/`,
+      label: `${code} Live Security Wait Page`,
+      isOfficialAirport: false,
+    };
+  },
+
   /**
    * Fetch latest TSA status for the requested airport, merged across crew and fallback providers.
    */

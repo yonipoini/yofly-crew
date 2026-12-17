@@ -15,6 +15,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { useBottomTabBarHeight } from '@react-navigation/bottom-tabs';
+import * as WebBrowser from 'expo-web-browser';
 import { AlertCard } from '../../src/components/AlertCard';
 import { TSAReportModal } from '../../src/components/TSAReportModal';
 import { TSAStatusCard } from '../../src/components/TSAStatusCard';
@@ -821,24 +822,54 @@ export default function HomeScreen() {
               <Text style={styles.reportActionText}>Report Wait</Text>
             </TouchableOpacity>
           </View>
-          {tsaUpdates.length > 0 ? (
-            <ScrollView
-              horizontal
-              showsHorizontalScrollIndicator={false}
-              contentContainerStyle={styles.tsaScrollContent}
-            >
-              {tsaUpdates.map((update) => (
-                <TSAStatusCard key={`${update.airportCode}-${update.terminal}`} update={update} />
-              ))}
-            </ScrollView>
-          ) : (
-            <View style={styles.emptyCard}>
-              <Text style={styles.emptyTitle}>No live checkpoint reports yet</Text>
-              <Text style={styles.emptyBody}>
-                Connect a TSA wait-time provider or add crew reports to populate this airport's checkpoint feed.
-              </Text>
-            </View>
-          )}
+          {(() => {
+            const officialSecurityLink = TSAService.getOfficialSecurityUrl(activeAirportCode);
+            return (
+              <>
+                {tsaUpdates.length > 0 ? (
+                  <ScrollView
+                    horizontal
+                    showsHorizontalScrollIndicator={false}
+                    contentContainerStyle={styles.tsaScrollContent}
+                  >
+                    {tsaUpdates.map((update) => (
+                      <TSAStatusCard
+                        key={`${update.airportCode}-${update.terminal}`}
+                        update={update}
+                        onPress={() => void WebBrowser.openBrowserAsync(officialSecurityLink.url)}
+                      />
+                    ))}
+                  </ScrollView>
+                ) : (
+                  <View style={styles.emptyCard}>
+                    <Text style={styles.emptyTitle}>No live checkpoint reports yet</Text>
+                    <Text style={styles.emptyBody}>
+                      Tap below to view live checkpoint wait times or submit a crew report for this airport.
+                    </Text>
+                  </View>
+                )}
+
+                <TouchableOpacity
+                  style={styles.officialSecurityButton}
+                  activeOpacity={0.82}
+                  onPress={() => void WebBrowser.openBrowserAsync(officialSecurityLink.url)}
+                >
+                  <Ionicons
+                    name={officialSecurityLink.isOfficialAirport ? 'shield-checkmark-outline' : 'open-outline'}
+                    size={16}
+                    color={theme.colors.accent}
+                  />
+                  <Text style={styles.officialSecurityButtonText} numberOfLines={1}>
+                    {officialSecurityLink.label}
+                  </Text>
+                  <Ionicons name="open-outline" size={14} color={theme.colors.textMuted} />
+                </TouchableOpacity>
+                <Text style={styles.tsaAttributionText}>
+                  Crew reports take top priority · Estimates via SecurityWaitTimes (CC BY 4.0)
+                </Text>
+              </>
+            );
+          })()}
         </View>
 
         <View style={styles.section}>
@@ -1670,6 +1701,33 @@ const createStyles = (theme: AppTheme) =>
       color: theme.colors.accent,
       fontSize: 14,
       fontWeight: '600',
+    },
+    officialSecurityButton: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: 8,
+      marginHorizontal: theme.spacing.md,
+      marginTop: 10,
+      paddingHorizontal: 14,
+      paddingVertical: 11,
+      borderRadius: 12,
+      borderWidth: 1,
+      borderColor: theme.colors.border,
+      backgroundColor: theme.colors.cardSoft,
+    },
+    officialSecurityButtonText: {
+      flex: 1,
+      color: theme.colors.text,
+      fontSize: 12.5,
+      fontWeight: '800',
+    },
+    tsaAttributionText: {
+      color: theme.colors.textMuted,
+      fontSize: 10.5,
+      fontWeight: '600',
+      marginHorizontal: theme.spacing.md,
+      marginTop: 6,
     },
     bottomSpacer: {
       height: 100,

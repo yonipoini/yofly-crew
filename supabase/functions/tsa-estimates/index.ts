@@ -71,6 +71,80 @@ const flattenPrecheckCheckpoints = (payload: Record<string, unknown>): string[] 
   });
 };
 
+const fetchSecurityWaitTimesUpdates = async (airportCode: string): Promise<NormalizedEstimate[]> => {
+  const response = await fetch(
+    `https://securitywaittimes.com/wp-json/swt/v1/wait?iata=${encodeURIComponent(airportCode)}`,
+    { headers: { Accept: 'application/json' } }
+  );
+  if (!response.ok) {
+    return [];
+  }
+
+  const payload = (await response.json()) as {
+    airport?: {
+      standard_minutes?: number | null;
+      precheck_minutes?: number | null;
+      measurement?: string | null;
+      precheck_measurement?: string | null;
+      updated_at?: string | null;
+    };
+  };
+  const airport = payload?.airport;
+  if (!airport) {
+    return [];
+  }
+
+  const rawUpdated = typeof airport.updated_at === 'string' ? airport.updated_at.trim() : '';
+  const timestamp = rawUpdated
+    ? new Date(rawUpdated.includes('T') ? rawUpdated : `${rawUpdated.replace(' ', 'T')}Z`).toISOString()
+    : new Date().toISOString();
+  const updates: NormalizedEstimate[] = [];
+
+  if (
+    typeof airport.standard_minutes === 'number' &&
+    Number.isFinite(airport.standard_minutes) &&
+    airport.standard_minutes >= 0 &&
+    airport.measurement !== 'unavailable'
+  ) {
+    const isLive = airport.measurement === 'live';
+    updates.push({
+      airportCode,
+      terminal: 'Standard Lanes',
+      waitTimeMins: Math.round(airport.standard_minutes),
+      timestamp,
+      reportCount: 1,
+      sourceType: isLive ? 'official' : 'historical',
+      sourceLabel: isLive ? 'Official airport sensor' : 'SecurityWaitTimes est.',
+      providerId: isLive ? 'live' : 'swt',
+      confidenceScore: isLive ? 88 : 72,
+      isFallback: !isLive,
+    });
+  }
+
+  if (
+    typeof airport.precheck_minutes === 'number' &&
+    Number.isFinite(airport.precheck_minutes) &&
+    airport.precheck_minutes >= 0 &&
+    airport.precheck_measurement !== 'unavailable'
+  ) {
+    const isLive = airport.precheck_measurement === 'live';
+    updates.push({
+      airportCode,
+      terminal: 'TSA PreCheck',
+      waitTimeMins: Math.round(airport.precheck_minutes),
+      timestamp,
+      reportCount: 1,
+      sourceType: isLive ? 'official' : 'historical',
+      sourceLabel: isLive ? 'Live PreCheck sensor' : 'PreCheck estimate',
+      providerId: isLive ? 'live' : 'swt',
+      confidenceScore: isLive ? 88 : 70,
+      isFallback: !isLive,
+    });
+  }
+
+  return updates;
+};
+
 const fetchTsaWaitTimesUpdates = async (airportCode: string): Promise<NormalizedEstimate[]> => {
   if (!tsaWaitTimesApiKey) {
     return [];
@@ -137,7 +211,8 @@ Deno.serve(async (request) => {
     const airportCode = String(body.airportCode || 'JFK').trim().toUpperCase();
 
     if (!endpoint) {
-      const updates = await fetchTsaWaitTimesUpdates(airportCode);
+      const freeUpdates = await fetchSecurityWaitTimesUpdates(airportCode).catch(() => []);
+      const updates = freeUpdates.length > 0 ? freeUpdates : await fetchTsaWaitTimesUpdates(airportCode);
 
       return new Response(JSON.stringify({ airportCode, updates }), {
         headers: { ...corsHeaders, 'Content-Type': 'application/json' },
