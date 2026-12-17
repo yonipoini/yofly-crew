@@ -3,7 +3,9 @@ import {
   Animated,
   AppState,
   Image,
+  Linking,
   Modal,
+  Platform,
   RefreshControl,
   ScrollView,
   StyleSheet,
@@ -15,7 +17,6 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { useBottomTabBarHeight } from '@react-navigation/bottom-tabs';
-import * as WebBrowser from 'expo-web-browser';
 import { AlertCard } from '../../src/components/AlertCard';
 import { TSAReportModal } from '../../src/components/TSAReportModal';
 import { TSAStatusCard } from '../../src/components/TSAStatusCard';
@@ -79,6 +80,20 @@ function FlightRow({ entry, theme }: { entry: FlightBoardEntry; theme: AppTheme 
     </View>
   );
 }
+
+const openExternalSecurityUrl = async (url: string) => {
+  try {
+    const nativeWebBrowser =
+      Platform.OS !== 'web' ? (globalThis as any)?.expo?.modules?.ExpoWebBrowser : null;
+    if (nativeWebBrowser && typeof nativeWebBrowser.openBrowserAsync === 'function') {
+      await nativeWebBrowser.openBrowserAsync(url);
+      return;
+    }
+  } catch {
+    // Fall through to Linking.openURL
+  }
+  await Linking.openURL(url).catch(() => {});
+};
 
 export default function HomeScreen() {
   const { theme } = useTheme();
@@ -836,7 +851,7 @@ export default function HomeScreen() {
                       <TSAStatusCard
                         key={`${update.airportCode}-${update.terminal}`}
                         update={update}
-                        onPress={() => void WebBrowser.openBrowserAsync(officialSecurityLink.url)}
+                        onPress={() => void openExternalSecurityUrl(officialSecurityLink.url)}
                       />
                     ))}
                   </ScrollView>
@@ -852,7 +867,7 @@ export default function HomeScreen() {
                 <TouchableOpacity
                   style={styles.officialSecurityButton}
                   activeOpacity={0.82}
-                  onPress={() => void WebBrowser.openBrowserAsync(officialSecurityLink.url)}
+                  onPress={() => void openExternalSecurityUrl(officialSecurityLink.url)}
                 >
                   <Ionicons
                     name={officialSecurityLink.isOfficialAirport ? 'shield-checkmark-outline' : 'open-outline'}
