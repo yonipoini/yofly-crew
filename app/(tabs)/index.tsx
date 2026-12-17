@@ -513,7 +513,7 @@ export default function HomeScreen() {
 
           <View style={styles.statsCard}>
             <View style={styles.statsHeader}>
-              <Text style={styles.statsTitle}>Ops Snapshot</Text>
+              <Text style={styles.statsTitle}>Live Airport Stats</Text>
               <Text style={styles.statsMeta}>{updatedLabel}</Text>
             </View>
             <View style={styles.statsRow}>
@@ -566,19 +566,12 @@ export default function HomeScreen() {
         <View style={styles.section}>
           <Text style={styles.sectionTitle}>Quick actions</Text>
           <View style={styles.quickActionsGrid}>
-            <TouchableOpacity style={styles.actionCard} onPress={() => router.push('/alerts')}>
-              <View style={[styles.actionIconWrap, { backgroundColor: theme.colors.primary + '18' }]}>
-                <Ionicons name="radio-outline" size={22} color={theme.colors.primary} />
-              </View>
-              <Text style={styles.actionLabel}>Crew Intel</Text>
-              <Text style={styles.actionHint}>Report or review urgent crew updates</Text>
-            </TouchableOpacity>
             <TouchableOpacity style={styles.actionCard} onPress={() => router.push('/map')}>
               <View style={[styles.actionIconWrap, { backgroundColor: theme.colors.accent + '18' }]}>
                 <Ionicons name="navigate-outline" size={22} color={theme.colors.accent} />
               </View>
-              <Text style={styles.actionLabel}>Layover Map</Text>
-              <Text style={styles.actionHint}>Find airport-area crew spots</Text>
+              <Text style={styles.actionLabel}>Airport Map</Text>
+              <Text style={styles.actionHint}>Terminals, transit & crew spots</Text>
             </TouchableOpacity>
             <TouchableOpacity style={styles.actionCard} onPress={() => router.push('/community')}>
               <View style={[styles.actionIconWrap, { backgroundColor: theme.colors.primary + '18' }]}>
@@ -586,6 +579,27 @@ export default function HomeScreen() {
               </View>
               <Text style={styles.actionLabel}>Community</Text>
               <Text style={styles.actionHint}>Search rooms, tips, and crew posts</Text>
+            </TouchableOpacity>
+            <TouchableOpacity style={styles.actionCard} onPress={() => router.push('/marketplace')}>
+              <View style={[styles.actionIconWrap, { backgroundColor: '#10B98118' }]}>
+                <Ionicons name="cart-outline" size={22} color="#10B981" />
+              </View>
+              <Text style={styles.actionLabel}>Marketplace</Text>
+              <Text style={styles.actionHint}>Buy, sell & trade crew gear</Text>
+            </TouchableOpacity>
+            <TouchableOpacity style={styles.actionCard} onPress={() => router.push('/profile')}>
+              <View style={[styles.actionIconWrap, { backgroundColor: '#A855F718' }]}>
+                <Ionicons name="person-outline" size={22} color="#A855F7" />
+              </View>
+              <Text style={styles.actionLabel}>Profile</Text>
+              <Text style={styles.actionHint}>Your crew badge, base & settings</Text>
+            </TouchableOpacity>
+            <TouchableOpacity style={styles.actionCard} onPress={() => router.push('/alerts')}>
+              <View style={[styles.actionIconWrap, { backgroundColor: theme.colors.primary + '18' }]}>
+                <Ionicons name="radio-outline" size={22} color={theme.colors.primary} />
+              </View>
+              <Text style={styles.actionLabel}>Crew Intel</Text>
+              <Text style={styles.actionHint}>Report or review urgent crew updates</Text>
             </TouchableOpacity>
             <TouchableOpacity style={styles.actionCard} onPress={() => router.push('/vent')}>
               <View style={styles.actionVentIconWrap}>

@@ -1,5 +1,5 @@
 import React, { startTransition, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, AppState, Dimensions, Image, Keyboard, PanResponder, Platform, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View, Alert as RNAlert, Linking, Modal } from 'react-native';
+import { ActivityIndicator, AppState, Dimensions, Image, Keyboard, PanResponder, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View, Alert as RNAlert, Linking, Modal } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Ionicons } from '@expo/vector-icons';
 import { BlurView } from 'expo-blur';
@@ -1407,6 +1407,14 @@ export default function MapScreen() {
 
   const [isDirectoryExpanded, setIsDirectoryExpanded] = useState(false);
   const [isTerminalSelectorVisible, setIsTerminalSelectorVisible] = useState(false);
+  const [terminalSheetTab, setTerminalSheetTab] = useState<'ALL' | 'TERMINALS' | 'RAIL' | 'BUS_SHUTTLE' | 'RIDESHARE_CAR'>('ALL');
+  const [collapsedTerminalSections, setCollapsedTerminalSections] = useState<Record<string, boolean>>({});
+  const toggleTerminalSection = useCallback((sectionKey: string, defaultCollapsed = false) => {
+    setCollapsedTerminalSections((prev) => {
+      const current = prev[sectionKey] ?? defaultCollapsed;
+      return { ...prev, [sectionKey]: !current };
+    });
+  }, []);
   const [isRefreshingDirectoryBusinesses, setIsRefreshingDirectoryBusinesses] = useState(false);
   const [selectedLocation, setSelectedLocation] = useState<CrewLocation | null>(null);
   const [publicCrewMembers, setPublicCrewMembers] = useState<PublicCrewMember[]>([]);
@@ -1473,6 +1481,10 @@ export default function MapScreen() {
   });
   const activeAirportName = getAirportDisplayName(activeAirportCode);
   const activeHubLayout = useMemo(() => getAirportHubLayout(activeAirportCode), [activeAirportCode]);
+  useEffect(() => {
+    setTerminalSheetTab('ALL');
+    setCollapsedTerminalSections({});
+  }, [activeAirportCode]);
   const activeAirportCenter = useMemo(
     () => getAirportCoordinates(activeAirportCode) || DEFAULT_CENTER,
     [activeAirportCode]
@@ -4778,7 +4790,11 @@ export default function MapScreen() {
               <TouchableOpacity
                 style={styles.indoorSelectorPill}
                 activeOpacity={0.82}
-                onPress={() => setIsTerminalSelectorVisible(true)}
+                onPress={() => {
+                  setTerminalSheetTab('ALL');
+                  setCollapsedTerminalSections({});
+                  setIsTerminalSelectorVisible(true);
+                }}
               >
                 {Platform.OS === 'ios' ? (
                   <BlurView intensity={65} tint={isDark ? 'dark' : 'light'} style={StyleSheet.absoluteFill} />
@@ -4902,15 +4918,17 @@ export default function MapScreen() {
               visible={isTerminalSelectorVisible}
               onRequestClose={() => setIsTerminalSelectorVisible(false)}
             >
-              <TouchableOpacity
-                style={styles.selectorModalOverlay}
-                activeOpacity={1}
-                onPress={() => setIsTerminalSelectorVisible(false)}
-              >
+              <View style={styles.selectorModalOverlay}>
+                <Pressable
+                  style={StyleSheet.absoluteFill}
+                  onPress={() => setIsTerminalSelectorVisible(false)}
+                />
                 <BlurView tint="dark" intensity={85} style={styles.selectorBlurContainer}>
-                  <TouchableOpacity
-                    activeOpacity={1}
-                    style={[styles.selectorSheet, { backgroundColor: isDark ? 'rgba(14, 15, 24, 0.9)' : 'rgba(255, 255, 255, 0.95)' }]}
+                  <View
+                    style={[
+                      styles.selectorSheet,
+                      { backgroundColor: isDark ? 'rgba(14, 15, 24, 0.92)' : 'rgba(255, 255, 255, 0.96)' },
+                    ]}
                   >
                     <View style={styles.selectorHeader}>
                       <View style={{ flex: 1, paddingRight: 12 }}>
@@ -4921,217 +4939,486 @@ export default function MapScreen() {
                           {activeHubLayout.headline}
                         </Text>
                       </View>
-                      <TouchableOpacity onPress={() => setIsTerminalSelectorVisible(false)} style={styles.selectorCloseBtn}>
+                      <TouchableOpacity
+                        onPress={() => setIsTerminalSelectorVisible(false)}
+                        style={styles.selectorCloseBtn}
+                      >
                         <Ionicons name="close-circle" size={24} color={theme.colors.textMuted} />
                       </TouchableOpacity>
                     </View>
 
-                    <ScrollView
-                      contentContainerStyle={styles.compactTerminalSheetBody}
-                      showsVerticalScrollIndicator={false}
-                    >
-                      <View style={styles.sectionHeaderRowTight}>
-                        <Text style={styles.selectorSectionHeader}>TERMINALS & BUILDINGS</Text>
-                        <TouchableOpacity
-                          onPress={() => {
-                            setSelectedLocation(null);
-                            setSelectedDirectoryCategory('ALL');
-                            setSelectedTerminalZone('ALL');
-                            setSelectedFloorLevel('ALL');
-                            setIsTerminalSelectorVisible(false);
-                            focusMap(activeAirportCenter, { latitudeDelta: 0.018, longitudeDelta: 0.018 });
-                          }}
-                        >
-                          <Text style={styles.resetAirportLink}>Full Airport</Text>
-                        </TouchableOpacity>
-                      </View>
+                    {(() => {
+                      const groundItems = activeHubLayout.groundTransport || [];
+                      const hasRail =
+                        activeHubLayout.transitRoutes.length > 0 ||
+                        groundItems.some((item) => item.category === 'RAIL');
+                      const hasBusShuttle = groundItems.some(
+                        (item) => item.category === 'BUS' || item.category === 'SHUTTLE'
+                      );
+                      const hasRideshareCar = groundItems.some(
+                        (item) => item.category === 'RIDESHARE' || item.category === 'RENTAL'
+                      );
+                      const tabs: {
+                        id: 'ALL' | 'TERMINALS' | 'RAIL' | 'BUS_SHUTTLE' | 'RIDESHARE_CAR';
+                        label: string;
+                        icon: keyof typeof Ionicons.glyphMap;
+                        visible: boolean;
+                      }[] = [
+                        { id: 'ALL', label: 'All', icon: 'apps-outline', visible: true },
+                        { id: 'TERMINALS', label: 'Terminals', icon: 'business-outline', visible: true },
+                        { id: 'RAIL', label: 'Rail', icon: 'train-outline', visible: hasRail },
+                        { id: 'BUS_SHUTTLE', label: 'Bus & Shuttle', icon: 'bus-outline', visible: hasBusShuttle },
+                        { id: 'RIDESHARE_CAR', label: 'Rideshare & Car', icon: 'car-sport-outline', visible: hasRideshareCar },
+                      ];
 
-                      <View style={styles.airsideGrid}>
-                        {activeHubLayout.terminals.map((term) => {
-                          const active = selectedTerminalZone === term.id;
-                          return (
-                            <TouchableOpacity
-                              key={term.id}
-                              style={[styles.airsidePillCard, active && styles.terminalGridCardActive]}
-                              onPress={() => {
-                                setSelectedLocation(null);
-                                setSelectedDirectoryCategory('ALL');
-                                setSelectedTerminalZone(term.id);
-                                const defaultLevel = term.levels?.includes('3')
-                                  ? '3'
-                                  : term.levels?.[0] || (term.kind === 'CONCOURSE' ? 'AS_GATES' : 'ALL');
-                                setSelectedFloorLevel(defaultLevel);
-                                setIsTerminalSelectorVisible(false);
-                                const deltaVal = term.delta || 0.0044;
-                                focusMap(term.coordinate, { latitudeDelta: deltaVal, longitudeDelta: deltaVal });
-                              }}
-                            >
-                              <View style={styles.terminalCardTopRow}>
-                                <Ionicons
-                                  name={
-                                    term.kind === 'TRANSIT'
-                                      ? 'train-outline'
-                                      : term.kind === 'CONCOURSE'
-                                        ? 'airplane-outline'
-                                        : 'business-outline'
-                                  }
-                                  size={14}
-                                  color={
-                                    active
-                                      ? theme.colors.background
-                                      : term.kind === 'TRANSIT'
-                                        ? '#FACC15'
-                                        : theme.colors.accent
-                                  }
-                                />
-                                <Text
-                                  style={[styles.airsidePillTitle, active && styles.terminalGridTitleActive]}
-                                  numberOfLines={1}
-                                >
-                                  {term.name}
-                                </Text>
-                              </View>
-                              <Text
-                                style={[styles.airsidePillSub, active && styles.terminalGridSubActive]}
-                                numberOfLines={1}
-                              >
-                                {term.subtitle}
-                              </Text>
-                            </TouchableOpacity>
-                          );
-                        })}
-                      </View>
+                      const groundGroups: {
+                        key: AirportGroundTransportItem['category'];
+                        title: string;
+                        icon: keyof typeof Ionicons.glyphMap;
+                        color: string;
+                        tag: string;
+                        tab: 'RAIL' | 'BUS_SHUTTLE' | 'RIDESHARE_CAR';
+                        items: AirportGroundTransportItem[];
+                      }[] = (
+                        [
+                          {
+                            key: 'BUS' as const,
+                            title: 'Public Buses',
+                            icon: 'bus-outline' as const,
+                            color: '#10B981',
+                            tag: 'PUBLIC BUS',
+                            tab: 'BUS_SHUTTLE' as const,
+                          },
+                          {
+                            key: 'RIDESHARE' as const,
+                            title: 'Uber / Lyft & Rideshare',
+                            icon: 'car-sport-outline' as const,
+                            color: '#38BDF8',
+                            tag: 'UBER / LYFT',
+                            tab: 'RIDESHARE_CAR' as const,
+                          },
+                          {
+                            key: 'RENTAL' as const,
+                            title: 'On-Airport Rental Cars',
+                            icon: 'key-outline' as const,
+                            color: '#C084FC',
+                            tag: 'RENTAL CARS',
+                            tab: 'RIDESHARE_CAR' as const,
+                          },
+                          {
+                            key: 'SHUTTLE' as const,
+                            title: 'Crew Hotels & Shuttles',
+                            icon: 'swap-horizontal-outline' as const,
+                            color: '#72DDE1',
+                            tag: 'SHUTTLE',
+                            tab: 'BUS_SHUTTLE' as const,
+                          },
+                          {
+                            key: 'RAIL' as const,
+                            title: 'Regional Rail & Trains',
+                            icon: 'train-outline' as const,
+                            color: '#FACC15',
+                            tag: 'RAIL',
+                            tab: 'RAIL' as const,
+                          },
+                        ] as const
+                      )
+                        .map((group) => ({
+                          ...group,
+                          items: groundItems.filter((item) => item.category === group.key),
+                        }))
+                        .filter(
+                          (group) =>
+                            group.items.length > 0 &&
+                            (terminalSheetTab === 'ALL' || terminalSheetTab === group.tab)
+                        );
 
-                      {activeHubLayout.transitRoutes.length > 0 ? (
-                        <View style={styles.transitGuideSection}>
-                          <Text style={styles.selectorSectionHeader}>INTER-TERMINAL TRANSIT & RAIL</Text>
-                          <Text style={styles.transitGuideIntro}>{activeHubLayout.transitTip}</Text>
+                      const showTerminalsSection =
+                        terminalSheetTab === 'ALL' || terminalSheetTab === 'TERMINALS';
+                      const showTransitSection =
+                        activeHubLayout.transitRoutes.length > 0 &&
+                        (terminalSheetTab === 'ALL' || terminalSheetTab === 'RAIL');
 
-                          <View style={styles.transitRouteList}>
-                            {activeHubLayout.transitRoutes.map((route) => {
-                              const midPoint = route.coordinates[Math.floor(route.coordinates.length / 2)] || route.coordinates[0];
-                              const scopeText =
-                                route.securityScope === 'POST_SECURITY'
-                                  ? 'Post-Security'
-                                  : route.securityScope === 'REGIONAL'
-                                    ? 'Regional Rail'
-                                    : 'Pre-Security';
-                              return (
-                                <TouchableOpacity
-                                  key={route.id}
-                                  style={styles.transitRouteCard}
-                                  activeOpacity={0.82}
-                                  onPress={() => {
-                                    setSelectedLocation(null);
-                                    setSelectedTerminalZone('ALL');
-                                    setSelectedFloorLevel('ALL');
-                                    setIsTerminalSelectorVisible(false);
-                                    if (midPoint) {
-                                      focusMap(
-                                        { latitude: midPoint[1], longitude: midPoint[0] },
-                                        { latitudeDelta: 0.014, longitudeDelta: 0.014 }
-                                      );
-                                    }
-                                    handleTransitRoutePress(route);
-                                  }}
-                                >
-                                  <View style={[styles.transitRouteDot, { backgroundColor: route.color }]} />
-                                  <View style={styles.transitRouteCopy}>
-                                    <Text style={styles.transitRouteName} numberOfLines={1}>
-                                      {route.name}
+                      const isTerminalsCollapsed = collapsedTerminalSections['TERMINALS'] ?? false;
+                      const isTransitCollapsed = collapsedTerminalSections['TRANSIT_RAIL'] ?? false;
+                      const defaultGroundCollapsed = terminalSheetTab === 'ALL' && groundItems.length > 2;
+
+                      return (
+                        <>
+                          <ScrollView
+                            horizontal
+                            showsHorizontalScrollIndicator={false}
+                            contentContainerStyle={styles.terminalTabRow}
+                            style={styles.terminalTabBar}
+                          >
+                            {tabs
+                              .filter((tab) => tab.visible)
+                              .map((tab) => {
+                                const active = terminalSheetTab === tab.id;
+                                return (
+                                  <TouchableOpacity
+                                    key={tab.id}
+                                    style={[styles.terminalTabPill, active && styles.terminalTabPillActive]}
+                                    activeOpacity={0.82}
+                                    onPress={() => setTerminalSheetTab(tab.id)}
+                                  >
+                                    <Ionicons
+                                      name={tab.icon}
+                                      size={13}
+                                      color={active ? theme.colors.background : theme.colors.textMuted}
+                                    />
+                                    <Text
+                                      style={[
+                                        styles.terminalTabPillText,
+                                        active && styles.terminalTabPillTextActive,
+                                      ]}
+                                    >
+                                      {tab.label}
                                     </Text>
-                                    <Text style={styles.transitRouteMeta} numberOfLines={1}>
-                                      {scopeText} · {route.frequency}
-                                    </Text>
-                                    <Text style={styles.transitRouteDesc} numberOfLines={2}>
-                                      {route.summary}
-                                    </Text>
-                                  </View>
-                                  <Ionicons name="chevron-forward" size={16} color={theme.colors.textMuted} />
-                                </TouchableOpacity>
-                              );
-                            })}
-                          </View>
-                        </View>
-                      ) : null}
+                                  </TouchableOpacity>
+                                );
+                              })}
+                          </ScrollView>
 
-                      {activeHubLayout.groundTransport && activeHubLayout.groundTransport.length > 0 ? (
-                        <View style={styles.transitGuideSection}>
-                          <Text style={styles.selectorSectionHeader}>GROUND TRANSPORT & GETTING OUT</Text>
-                          <View style={styles.transitRouteList}>
-                            {activeHubLayout.groundTransport.map((item: AirportGroundTransportItem) => {
-                              const categoryMeta: Record<
-                                AirportGroundTransportItem['category'],
-                                { icon: keyof typeof Ionicons.glyphMap; color: string; tag: string }
-                              > = {
-                                RAIL: { icon: 'train-outline', color: '#FACC15', tag: 'RAIL' },
-                                BUS: { icon: 'bus-outline', color: '#10B981', tag: 'PUBLIC BUS' },
-                                RIDESHARE: { icon: 'car-sport-outline', color: '#38BDF8', tag: 'UBER / LYFT' },
-                                RENTAL: { icon: 'key-outline', color: '#C084FC', tag: 'RENTAL CARS' },
-                                SHUTTLE: { icon: 'swap-horizontal-outline', color: '#72DDE1', tag: 'SHUTTLE' },
-                              };
-                              const meta = categoryMeta[item.category];
-                              return (
-                                <TouchableOpacity
-                                  key={item.id}
-                                  style={styles.groundTransportCard}
-                                  activeOpacity={item.coordinate ? 0.8 : 0.95}
-                                  onPress={() => {
-                                    if (item.coordinate) {
+                          <ScrollView
+                            style={styles.terminalSheetScroll}
+                            contentContainerStyle={styles.compactTerminalSheetBody}
+                            showsVerticalScrollIndicator={true}
+                            nestedScrollEnabled={true}
+                            keyboardShouldPersistTaps="handled"
+                            bounces={true}
+                          >
+                            {showTerminalsSection ? (
+                              <View>
+                                <View style={styles.sectionHeaderRowTight}>
+                                  <TouchableOpacity
+                                    style={styles.collapsibleHeaderTouch}
+                                    activeOpacity={0.75}
+                                    onPress={() => toggleTerminalSection('TERMINALS', false)}
+                                  >
+                                    <Text style={styles.selectorSectionHeader}>TERMINALS & BUILDINGS</Text>
+                                    <View style={styles.sectionCountBadge}>
+                                      <Text style={styles.sectionCountBadgeText}>
+                                        {activeHubLayout.terminals.length}
+                                      </Text>
+                                    </View>
+                                    <Ionicons
+                                      name={isTerminalsCollapsed ? 'chevron-down' : 'chevron-up'}
+                                      size={15}
+                                      color={theme.colors.textMuted}
+                                    />
+                                  </TouchableOpacity>
+                                  <TouchableOpacity
+                                    onPress={() => {
                                       setSelectedLocation(null);
-                                      setSelectedDirectoryCategory('TRANSPORT');
+                                      setSelectedDirectoryCategory('ALL');
                                       setSelectedTerminalZone('ALL');
                                       setSelectedFloorLevel('ALL');
                                       setIsTerminalSelectorVisible(false);
-                                      focusMap(item.coordinate, { latitudeDelta: 0.0045, longitudeDelta: 0.0045 });
-                                    } else {
-                                      RNAlert.alert(item.title, `${item.location}\n\n${item.details}`);
-                                    }
-                                  }}
-                                >
-                                  <View style={styles.groundTransportHeader}>
-                                    <View
-                                      style={[
-                                        styles.groundTransportIconWrap,
-                                        { backgroundColor: `${meta.color}22`, borderColor: `${meta.color}55` },
-                                      ]}
-                                    >
-                                      <Ionicons name={meta.icon} size={15} color={meta.color} />
-                                    </View>
-                                    <View style={styles.groundTransportTitleWrap}>
-                                      <Text style={styles.transitRouteName} numberOfLines={1}>
-                                        {item.title}
-                                      </Text>
-                                      <Text style={[styles.groundTransportLocation, { color: meta.color }]} numberOfLines={1}>
-                                        {meta.tag} · {item.location}
-                                      </Text>
-                                    </View>
-                                    {item.coordinate ? (
-                                      <Ionicons name="navigate-outline" size={15} color={theme.colors.textMuted} />
-                                    ) : null}
+                                      focusMap(activeAirportCenter, {
+                                        latitudeDelta: 0.018,
+                                        longitudeDelta: 0.018,
+                                      });
+                                    }}
+                                  >
+                                    <Text style={styles.resetAirportLink}>Full Airport</Text>
+                                  </TouchableOpacity>
+                                </View>
+
+                                {!isTerminalsCollapsed ? (
+                                  <View style={styles.airsideGrid}>
+                                    {activeHubLayout.terminals.map((term) => {
+                                      const active = selectedTerminalZone === term.id;
+                                      return (
+                                        <TouchableOpacity
+                                          key={term.id}
+                                          style={[styles.airsidePillCard, active && styles.terminalGridCardActive]}
+                                          onPress={() => {
+                                            setSelectedLocation(null);
+                                            setSelectedDirectoryCategory('ALL');
+                                            setSelectedTerminalZone(term.id);
+                                            const defaultLevel = term.levels?.includes('3')
+                                              ? '3'
+                                              : term.levels?.[0] ||
+                                                (term.kind === 'CONCOURSE' ? 'AS_GATES' : 'ALL');
+                                            setSelectedFloorLevel(defaultLevel);
+                                            setIsTerminalSelectorVisible(false);
+                                            const deltaVal = term.delta || 0.0044;
+                                            focusMap(term.coordinate, {
+                                              latitudeDelta: deltaVal,
+                                              longitudeDelta: deltaVal,
+                                            });
+                                          }}
+                                        >
+                                          <View style={styles.terminalCardTopRow}>
+                                            <Ionicons
+                                              name={
+                                                term.kind === 'TRANSIT'
+                                                  ? 'train-outline'
+                                                  : term.kind === 'CONCOURSE'
+                                                    ? 'airplane-outline'
+                                                    : 'business-outline'
+                                              }
+                                              size={14}
+                                              color={
+                                                active
+                                                  ? theme.colors.background
+                                                  : term.kind === 'TRANSIT'
+                                                    ? '#FACC15'
+                                                    : theme.colors.accent
+                                              }
+                                            />
+                                            <Text
+                                              style={[
+                                                styles.airsidePillTitle,
+                                                active && styles.terminalGridTitleActive,
+                                              ]}
+                                              numberOfLines={1}
+                                            >
+                                              {term.name}
+                                            </Text>
+                                          </View>
+                                          <Text
+                                            style={[
+                                              styles.airsidePillSub,
+                                              active && styles.terminalGridSubActive,
+                                            ]}
+                                            numberOfLines={1}
+                                          >
+                                            {term.subtitle}
+                                          </Text>
+                                        </TouchableOpacity>
+                                      );
+                                    })}
                                   </View>
+                                ) : null}
+                              </View>
+                            ) : null}
 
-                                  <Text style={styles.transitRouteDesc}>{item.details}</Text>
-
-                                  {item.routes && item.routes.length > 0 ? (
-                                    <View style={styles.groundRouteChipRow}>
-                                      {item.routes.map((routeLabel) => (
-                                        <View key={routeLabel} style={styles.groundRouteChip}>
-                                          <Text style={styles.groundRouteChipText}>{routeLabel}</Text>
-                                        </View>
-                                      ))}
+                            {showTransitSection ? (
+                              <View style={styles.transitGuideSection}>
+                                <TouchableOpacity
+                                  style={styles.collapsibleHeaderRow}
+                                  activeOpacity={0.75}
+                                  onPress={() => toggleTerminalSection('TRANSIT_RAIL', false)}
+                                >
+                                  <View style={styles.collapsibleHeaderLeft}>
+                                    <Text style={styles.selectorSectionHeader}>
+                                      INTER-TERMINAL TRANSIT & RAIL
+                                    </Text>
+                                    <View style={styles.sectionCountBadge}>
+                                      <Text style={styles.sectionCountBadgeText}>
+                                        {activeHubLayout.transitRoutes.length}
+                                      </Text>
                                     </View>
-                                  ) : null}
+                                  </View>
+                                  <Ionicons
+                                    name={isTransitCollapsed ? 'chevron-down' : 'chevron-up'}
+                                    size={15}
+                                    color={theme.colors.textMuted}
+                                  />
                                 </TouchableOpacity>
-                              );
-                            })}
-                          </View>
-                        </View>
-                      ) : null}
-                    </ScrollView>
-                  </TouchableOpacity>
+
+                                {!isTransitCollapsed ? (
+                                  <>
+                                    <Text style={styles.transitGuideIntro}>{activeHubLayout.transitTip}</Text>
+                                    <View style={styles.transitRouteList}>
+                                      {activeHubLayout.transitRoutes.map((route) => {
+                                        const midPoint =
+                                          route.coordinates[Math.floor(route.coordinates.length / 2)] ||
+                                          route.coordinates[0];
+                                        const scopeText =
+                                          route.securityScope === 'POST_SECURITY'
+                                            ? 'Post-Security'
+                                            : route.securityScope === 'REGIONAL'
+                                              ? 'Regional Rail'
+                                              : 'Pre-Security';
+                                        return (
+                                          <TouchableOpacity
+                                            key={route.id}
+                                            style={styles.transitRouteCard}
+                                            activeOpacity={0.82}
+                                            onPress={() => {
+                                              setSelectedLocation(null);
+                                              setSelectedTerminalZone('ALL');
+                                              setSelectedFloorLevel('ALL');
+                                              setIsTerminalSelectorVisible(false);
+                                              if (midPoint) {
+                                                focusMap(
+                                                  { latitude: midPoint[1], longitude: midPoint[0] },
+                                                  { latitudeDelta: 0.014, longitudeDelta: 0.014 }
+                                                );
+                                              }
+                                              handleTransitRoutePress(route);
+                                            }}
+                                          >
+                                            <View
+                                              style={[styles.transitRouteDot, { backgroundColor: route.color }]}
+                                            />
+                                            <View style={styles.transitRouteCopy}>
+                                              <Text style={styles.transitRouteName} numberOfLines={1}>
+                                                {route.name}
+                                              </Text>
+                                              <Text style={styles.transitRouteMeta} numberOfLines={1}>
+                                                {scopeText} · {route.frequency}
+                                              </Text>
+                                              <Text style={styles.transitRouteDesc} numberOfLines={2}>
+                                                {route.summary}
+                                              </Text>
+                                            </View>
+                                            <Ionicons
+                                              name="chevron-forward"
+                                              size={16}
+                                              color={theme.colors.textMuted}
+                                            />
+                                          </TouchableOpacity>
+                                        );
+                                      })}
+                                    </View>
+                                  </>
+                                ) : null}
+                              </View>
+                            ) : null}
+
+                            {groundGroups.length > 0 ? (
+                              <View style={styles.transitGuideSection}>
+                                <Text style={styles.selectorSectionHeader}>GROUND TRANSPORT & GETTING OUT</Text>
+                                <View style={styles.groundGroupList}>
+                                  {groundGroups.map((group) => {
+                                    const sectionKey = `GROUND_${group.key}`;
+                                    const isGroupCollapsed =
+                                      collapsedTerminalSections[sectionKey] ?? defaultGroundCollapsed;
+                                    return (
+                                      <View key={group.key} style={styles.groundGroupBlock}>
+                                        <TouchableOpacity
+                                          style={styles.groundGroupHeaderCard}
+                                          activeOpacity={0.78}
+                                          onPress={() =>
+                                            toggleTerminalSection(sectionKey, defaultGroundCollapsed)
+                                          }
+                                        >
+                                          <View
+                                            style={[
+                                              styles.groundTransportIconWrap,
+                                              {
+                                                backgroundColor: `${group.color}22`,
+                                                borderColor: `${group.color}55`,
+                                              },
+                                            ]}
+                                          >
+                                            <Ionicons name={group.icon} size={15} color={group.color} />
+                                          </View>
+                                          <Text style={styles.groundGroupTitle}>{group.title}</Text>
+                                          <View style={styles.sectionCountBadge}>
+                                            <Text style={styles.sectionCountBadgeText}>
+                                              {group.items.length}
+                                            </Text>
+                                          </View>
+                                          <Ionicons
+                                            name={isGroupCollapsed ? 'chevron-down' : 'chevron-up'}
+                                            size={15}
+                                            color={theme.colors.textMuted}
+                                          />
+                                        </TouchableOpacity>
+
+                                        {!isGroupCollapsed ? (
+                                          <View style={styles.transitRouteList}>
+                                            {group.items.map((item) => (
+                                              <TouchableOpacity
+                                                key={item.id}
+                                                style={styles.groundTransportCard}
+                                                activeOpacity={item.coordinate ? 0.8 : 0.95}
+                                                onPress={() => {
+                                                  if (item.coordinate) {
+                                                    setSelectedLocation(null);
+                                                    setSelectedDirectoryCategory('TRANSPORT');
+                                                    setSelectedTerminalZone('ALL');
+                                                    setSelectedFloorLevel('ALL');
+                                                    setIsTerminalSelectorVisible(false);
+                                                    focusMap(item.coordinate, {
+                                                      latitudeDelta: 0.0045,
+                                                      longitudeDelta: 0.0045,
+                                                    });
+                                                  } else {
+                                                    RNAlert.alert(
+                                                      item.title,
+                                                      `${item.location}\n\n${item.details}`
+                                                    );
+                                                  }
+                                                }}
+                                              >
+                                                <View style={styles.groundTransportHeader}>
+                                                  <View
+                                                    style={[
+                                                      styles.groundTransportIconWrap,
+                                                      {
+                                                        backgroundColor: `${group.color}22`,
+                                                        borderColor: `${group.color}55`,
+                                                      },
+                                                    ]}
+                                                  >
+                                                    <Ionicons
+                                                      name={group.icon}
+                                                      size={15}
+                                                      color={group.color}
+                                                    />
+                                                  </View>
+                                                  <View style={styles.groundTransportTitleWrap}>
+                                                    <Text style={styles.transitRouteName} numberOfLines={1}>
+                                                      {item.title}
+                                                    </Text>
+                                                    <Text
+                                                      style={[
+                                                        styles.groundTransportLocation,
+                                                        { color: group.color },
+                                                      ]}
+                                                      numberOfLines={1}
+                                                    >
+                                                      {group.tag} · {item.location}
+                                                    </Text>
+                                                  </View>
+                                                  {item.coordinate ? (
+                                                    <Ionicons
+                                                      name="navigate-outline"
+                                                      size={15}
+                                                      color={theme.colors.textMuted}
+                                                    />
+                                                  ) : null}
+                                                </View>
+
+                                                <Text style={styles.transitRouteDesc}>{item.details}</Text>
+
+                                                {item.routes && item.routes.length > 0 ? (
+                                                  <View style={styles.groundRouteChipRow}>
+                                                    {item.routes.map((routeLabel) => (
+                                                      <View
+                                                        key={routeLabel}
+                                                        style={styles.groundRouteChip}
+                                                      >
+                                                        <Text style={styles.groundRouteChipText}>
+                                                          {routeLabel}
+                                                        </Text>
+                                                      </View>
+                                                    ))}
+                                                  </View>
+                                                ) : null}
+                                              </TouchableOpacity>
+                                            ))}
+                                          </View>
+                                        ) : null}
+                                      </View>
+                                    );
+                                  })}
+                                </View>
+                              </View>
+                            ) : null}
+                          </ScrollView>
+                        </>
+                      );
+                    })()}
+                  </View>
                 </BlurView>
-              </TouchableOpacity>
+              </View>
             </Modal>
           </>
         ) : (
@@ -7106,9 +7393,102 @@ const createStyles = (theme: AppTheme, isDark: boolean) =>
       color: theme.colors.background,
     },
     compactTerminalSheetBody: {
-      paddingHorizontal: 18,
+      paddingHorizontal: 0,
       paddingTop: 6,
-      paddingBottom: 28,
+      paddingBottom: 36,
+    },
+    terminalSheetScroll: {
+      flexShrink: 1,
+    },
+    terminalTabBar: {
+      flexGrow: 0,
+      flexShrink: 0,
+      marginBottom: 10,
+    },
+    terminalTabRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 8,
+      paddingVertical: 2,
+    },
+    terminalTabPill: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 5,
+      paddingHorizontal: 11,
+      paddingVertical: 7,
+      borderRadius: 999,
+      borderWidth: 1,
+      borderColor: isDark ? 'rgba(255, 255, 255, 0.14)' : 'rgba(15, 23, 42, 0.12)',
+      backgroundColor: isDark ? 'rgba(255, 255, 255, 0.06)' : 'rgba(15, 23, 42, 0.04)',
+    },
+    terminalTabPillActive: {
+      backgroundColor: theme.colors.primary,
+      borderColor: theme.colors.primary,
+    },
+    terminalTabPillText: {
+      color: theme.colors.textMuted,
+      fontSize: 12,
+      fontWeight: '800',
+    },
+    terminalTabPillTextActive: {
+      color: theme.colors.background,
+    },
+    collapsibleHeaderTouch: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 7,
+      flex: 1,
+    },
+    collapsibleHeaderRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      paddingVertical: 2,
+    },
+    collapsibleHeaderLeft: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 7,
+      flex: 1,
+    },
+    sectionCountBadge: {
+      minWidth: 22,
+      paddingHorizontal: 6,
+      paddingVertical: 2,
+      borderRadius: 999,
+      alignItems: 'center',
+      justifyContent: 'center',
+      backgroundColor: isDark ? 'rgba(255, 255, 255, 0.1)' : 'rgba(15, 23, 42, 0.08)',
+    },
+    sectionCountBadgeText: {
+      color: theme.colors.textMuted,
+      fontSize: 10.5,
+      fontWeight: '800',
+    },
+    groundGroupList: {
+      gap: 8,
+      marginTop: 4,
+    },
+    groundGroupBlock: {
+      gap: 6,
+    },
+    groundGroupHeaderCard: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 10,
+      paddingHorizontal: 12,
+      paddingVertical: 10,
+      borderRadius: 14,
+      borderWidth: 1,
+      borderColor: isDark ? 'rgba(255, 255, 255, 0.12)' : 'rgba(15, 23, 42, 0.08)',
+      backgroundColor: isDark ? 'rgba(255, 255, 255, 0.05)' : 'rgba(15, 23, 42, 0.03)',
+    },
+    groundGroupTitle: {
+      flex: 1,
+      color: theme.colors.text,
+      fontSize: 13,
+      fontWeight: '800',
     },
     terminalGridRow: {
       flexDirection: 'row',
@@ -7349,22 +7729,25 @@ const createStyles = (theme: AppTheme, isDark: boolean) =>
     },
     selectorBlurContainer: {
       width: '100%',
-      maxHeight: height * 0.75,
+      maxHeight: height * 0.82,
       borderTopLeftRadius: 24,
       borderTopRightRadius: 24,
       overflow: 'hidden',
+      flexShrink: 1,
     },
     selectorSheet: {
       width: '100%',
+      maxHeight: '100%',
+      flexShrink: 1,
       paddingHorizontal: 20,
       paddingTop: 16,
-      paddingBottom: 32,
+      paddingBottom: 16,
     },
     selectorHeader: {
       flexDirection: 'row',
       justifyContent: 'space-between',
       alignItems: 'center',
-      marginBottom: 16,
+      marginBottom: 12,
       borderBottomWidth: 1,
       borderBottomColor: 'rgba(255, 255, 255, 0.08)',
       paddingBottom: 12,
