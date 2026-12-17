@@ -395,7 +395,7 @@ export default function CommunityScreen() {
 
   const handleToggleUpvote = async (post: Post) => {
     const currentUpvoteState = Boolean(post.isUpvoted);
-    const optimisticCount = post.upvotes + (currentUpvoteState ? -1 : 1);
+    const optimisticCount = Math.max(0, post.upvotes + (currentUpvoteState ? -1 : 1));
 
     setPosts((prev) =>
       prev.map((item) =>
@@ -406,7 +406,7 @@ export default function CommunityScreen() {
     );
 
     try {
-      const result = await CommunityService.toggleUpvote(post.id, currentUpvoteState);
+      const result = await CommunityService.toggleUpvote(post.id, currentUpvoteState, post.upvotes);
       setPosts((prev) =>
         prev.map((item) =>
           item.id === post.id

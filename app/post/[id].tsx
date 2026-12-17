@@ -126,8 +126,17 @@ export default function PostDetailScreen() {
       if (detail && detail.category !== PostCategory.VENT) {
         const threadComments = await CommunityService.getComments(id);
         if (!active) return;
-        setComments(
-          threadComments.filter((comment) => !ModerationService.isUserBlockedSync(comment.authorId))
+        const visibleComments = threadComments.filter(
+          (comment) => !ModerationService.isUserBlockedSync(comment.authorId)
+        );
+        setComments(visibleComments);
+        setPost((current) =>
+          current
+            ? {
+                ...current,
+                commentCount: Math.max(current.commentCount, visibleComments.length),
+              }
+            : current
         );
       } else {
         setComments([]);
@@ -157,7 +166,7 @@ export default function PostDetailScreen() {
     });
 
     try {
-      const result = await CommunityService.toggleUpvote(post.id, currentUpvoteState);
+      const result = await CommunityService.toggleUpvote(post.id, currentUpvoteState, post.upvotes);
       setPost((current) =>
         current
           ? {

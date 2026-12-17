@@ -16,6 +16,8 @@ type PostRow = {
   is_anonymous: boolean;
   like_count: number | null;
   comment_count: number | null;
+  post_votes?: { count: number }[] | null;
+  post_comments?: { count: number }[] | null;
   created_at: string;
   profiles?: {
     full_name?: string | null;
@@ -44,43 +46,52 @@ const normalizeRole = (role?: string | null): Post['authorRole'] => {
   return 'GROUND';
 };
 
+const extractEmbeddedCount = (relation?: { count: number }[] | null): number =>
+  Number(relation?.[0]?.count ?? 0) || 0;
+
 const mapPostRow = (
   row: PostRow,
   viewerState: { upvotedPostIds: Set<string>; savedPostIds: Set<string> }
-): Post => ({
-  id: row.id,
-  category: row.type as PostCategory,
-  airportCode: row.airport_code || getFallbackAirportCode(row.content),
-  topicTags:
-    Array.isArray(row.topic_tags) && row.topic_tags.length > 0
-      ? row.topic_tags
-      : getFallbackTopicTags(row.content),
-  postScope: row.post_scope || undefined,
-  title: row.title,
-  content: row.content,
-  imageUrl:
-    typeof row.metadata?.imageUrl === 'string' && row.metadata.imageUrl.trim().length > 0
-      ? row.metadata.imageUrl
-      : undefined,
-  videoUrl:
-    typeof row.metadata?.videoUrl === 'string' && row.metadata.videoUrl.trim().length > 0
-      ? row.metadata.videoUrl
-      : undefined,
-  videoDurationSec:
-    typeof row.metadata?.videoDurationSec === 'number'
-      ? row.metadata.videoDurationSec
-      : undefined,
-  authorId: row.author_id,
-  authorName: row.is_anonymous ? 'Anonymous Crew' : row.profiles?.full_name || 'Crew Member',
-  authorRole: row.is_anonymous ? 'GROUND' : normalizeRole(row.profiles?.role),
-  authorAvatar: row.is_anonymous ? undefined : row.profiles?.avatar_url || undefined,
-  createdAt: row.created_at,
-  upvotes: row.like_count || 0,
-  commentCount: row.comment_count || 0,
-  isAnonymous: row.is_anonymous,
-  isUpvoted: viewerState.upvotedPostIds.has(row.id),
-  isSaved: viewerState.savedPostIds.has(row.id),
-});
+): Post => {
+  const isUpvoted = viewerState.upvotedPostIds.has(row.id);
+  const embeddedVotes = extractEmbeddedCount(row.post_votes);
+  const embeddedComments = extractEmbeddedCount(row.post_comments);
+
+  return {
+    id: row.id,
+    category: row.type as PostCategory,
+    airportCode: row.airport_code || getFallbackAirportCode(row.content),
+    topicTags:
+      Array.isArray(row.topic_tags) && row.topic_tags.length > 0
+        ? row.topic_tags
+        : getFallbackTopicTags(row.content),
+    postScope: row.post_scope || undefined,
+    title: row.title,
+    content: row.content,
+    imageUrl:
+      typeof row.metadata?.imageUrl === 'string' && row.metadata.imageUrl.trim().length > 0
+        ? row.metadata.imageUrl
+        : undefined,
+    videoUrl:
+      typeof row.metadata?.videoUrl === 'string' && row.metadata.videoUrl.trim().length > 0
+        ? row.metadata.videoUrl
+        : undefined,
+    videoDurationSec:
+      typeof row.metadata?.videoDurationSec === 'number'
+        ? row.metadata.videoDurationSec
+        : undefined,
+    authorId: row.author_id,
+    authorName: row.is_anonymous ? 'Anonymous Crew' : row.profiles?.full_name || 'Crew Member',
+    authorRole: row.is_anonymous ? 'GROUND' : normalizeRole(row.profiles?.role),
+    authorAvatar: row.is_anonymous ? undefined : row.profiles?.avatar_url || undefined,
+    createdAt: row.created_at,
+    upvotes: Math.max(row.like_count || 0, embeddedVotes, isUpvoted ? 1 : 0),
+    commentCount: Math.max(row.comment_count || 0, embeddedComments),
+    isAnonymous: row.is_anonymous,
+    isUpvoted,
+    isSaved: viewerState.savedPostIds.has(row.id),
+  };
+};
 
 const mapCommentRow = (row: CommentRow): PostComment => ({
   id: row.id,
@@ -150,16 +161,31 @@ export const CommunityService = {
    * Fetch latest posts
    */
   async getPosts(category?: PostCategory, userId?: string): Promise<Post[]> {
-    let query = supabase
-      .from('posts')
-      .select('*, profiles(full_name, role, avatar_url)')
-      .order('created_at', { ascending: false });
+    const buildQuery = (selectFields: string) => {
+      let query = supabase
+        .from('posts')
+        .select(selectFields)
+        .order('created_at', { ascending: false });
 
-    if (category) {
-      query = query.eq('type', category);
+      if (category) {
+        query = query.eq('type', category);
+      }
+
+      return query;
+    };
+
+    const [primaryResult, viewerState] = await Promise.all([
+      buildQuery('*, profiles(full_name, role, avatar_url), post_comments(count), post_votes(count)'),
+      this.getViewerState(userId),
+    ]);
+
+    let { data, error } = primaryResult;
+
+    if (error) {
+      const fallbackResult = await buildQuery('*, profiles(full_name, role, avatar_url)');
+      data = fallbackResult.data;
+      error = fallbackResult.error;
     }
-
-    const [{ data, error }, viewerState] = await Promise.all([query, this.getViewerState(userId)]);
 
     if (error) {
       console.warn(
@@ -192,14 +218,26 @@ export const CommunityService = {
       return null;
     }
 
-    const [{ data, error }, viewerState] = await Promise.all([
+    const [primaryResult, viewerState] = await Promise.all([
       supabase
         .from('posts')
-        .select('*, profiles(full_name, role, avatar_url)')
+        .select('*, profiles(full_name, role, avatar_url), post_comments(count), post_votes(count)')
         .eq('id', postId)
         .maybeSingle(),
       this.getViewerState(userId),
     ]);
+
+    let { data, error } = primaryResult;
+
+    if (error) {
+      const fallbackResult = await supabase
+        .from('posts')
+        .select('*, profiles(full_name, role, avatar_url)')
+        .eq('id', postId)
+        .maybeSingle();
+      data = fallbackResult.data;
+      error = fallbackResult.error;
+    }
 
     if (error) {
       console.warn(
@@ -357,7 +395,11 @@ export const CommunityService = {
       throw error;
     }
 
-    await this.refreshPostCounts(postId);
+    try {
+      await this.refreshPostCounts(postId);
+    } catch {
+      // Non-fatal if count sync is restricted by RLS
+    }
     return mapCommentRow(data as CommentRow);
   },
 
@@ -417,7 +459,7 @@ export const CommunityService = {
     }
   },
 
-  async toggleUpvote(postId: string, isUpvoted: boolean) {
+  async toggleUpvote(postId: string, isUpvoted: boolean, currentUpvotes = 0) {
     const {
       data: { session },
     } = await supabase.auth.getSession();
@@ -463,23 +505,42 @@ export const CommunityService = {
       }
     }
 
+    let voteCount = 0;
     try {
       const counts = await this.refreshPostCounts(postId);
-      return {
-        isUpvoted: !isUpvoted,
-        upvotes: counts.likeCount,
-      };
+      voteCount = counts.likeCount;
     } catch {
       const { count } = await supabase
         .from('post_votes')
         .select('*', { count: 'exact', head: true })
         .eq('post_id', postId);
-
-      return {
-        isUpvoted: !isUpvoted,
-        upvotes: count ?? 0,
-      };
+      voteCount = count ?? 0;
     }
+
+    let dbLikeCount = currentUpvotes;
+    try {
+      const { data: postRow } = await supabase
+        .from('posts')
+        .select('like_count')
+        .eq('id', postId)
+        .maybeSingle();
+      if (typeof postRow?.like_count === 'number') {
+        dbLikeCount = postRow.like_count;
+      }
+    } catch {
+      // Ignore fallback read failure
+    }
+
+    const expectedOptimistic = Math.max(0, currentUpvotes + (isUpvoted ? -1 : 1));
+    const nextUpvotes =
+      dbLikeCount !== currentUpvotes
+        ? Math.max(dbLikeCount, voteCount, !isUpvoted ? 1 : 0)
+        : Math.max(voteCount, expectedOptimistic, !isUpvoted ? 1 : 0);
+
+    return {
+      isUpvoted: !isUpvoted,
+      upvotes: nextUpvotes,
+    };
   },
 
   async toggleSaved(postId: string, isSaved: boolean) {
