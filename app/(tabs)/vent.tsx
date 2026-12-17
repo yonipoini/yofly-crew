@@ -804,12 +804,12 @@ export default function VentRoomScreen() {
             <View style={styles.flameDot}>
               <Ionicons name="flame" size={16} color="#FFFFFF" />
             </View>
-            <View>
-              <View style={styles.titleLine}>
-                <Text style={styles.title}>Vent Room</Text>
-                <View style={styles.anonChip}>
-                  <Text style={styles.anonChipText}>No Comments</Text>
-                </View>
+            <View style={styles.titleTextWrap}>
+              <Text style={styles.title} numberOfLines={1}>
+                Vent Room
+              </Text>
+              <View style={styles.anonChip}>
+                <Text style={styles.anonChipText}>No Comments</Text>
               </View>
             </View>
           </View>
@@ -861,7 +861,9 @@ export default function VentRoomScreen() {
               activeOpacity={0.85}
             >
               <Ionicons name="flame" size={14} color="#FFFFFF" />
-              <Text style={styles.postVentBtnText}>Vent</Text>
+              <Text style={styles.postVentBtnText} numberOfLines={1}>
+                Vent
+              </Text>
             </TouchableOpacity>
           </View>
         </View>
@@ -1477,14 +1479,17 @@ const createStyles = (theme: AppTheme, isDark = true) =>
       gap: 8,
     },
     titleCluster: {
+      flex: 1,
+      minWidth: 0,
       flexDirection: 'row',
       alignItems: 'center',
-      gap: 9,
+      gap: 8,
     },
-    titleLine: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      gap: 7,
+    titleTextWrap: {
+      flex: 1,
+      minWidth: 0,
+      alignItems: 'flex-start',
+      gap: 2,
     },
     flameDot: {
       width: 30,
@@ -1500,14 +1505,15 @@ const createStyles = (theme: AppTheme, isDark = true) =>
     },
     title: {
       color: theme.colors.text,
-      fontSize: 21,
-      lineHeight: 25,
+      fontSize: 19,
+      lineHeight: 22,
       fontWeight: '900',
       letterSpacing: -0.4,
     },
     anonChip: {
-      paddingHorizontal: 8,
-      paddingVertical: 3,
+      alignSelf: 'flex-start',
+      paddingHorizontal: 7,
+      paddingVertical: 1.5,
       borderRadius: 999,
       backgroundColor: 'rgba(255, 47, 58, 0.14)',
       borderWidth: 1,
@@ -1515,13 +1521,14 @@ const createStyles = (theme: AppTheme, isDark = true) =>
     },
     anonChipText: {
       color: '#FF6B72',
-      fontSize: 10,
+      fontSize: 9.5,
       fontWeight: '900',
     },
     topBarRight: {
+      flexShrink: 0,
       flexDirection: 'row',
       alignItems: 'center',
-      gap: 7,
+      gap: 6,
     },
     iconGlassBtn: {
       width: 33,
@@ -1543,10 +1550,11 @@ const createStyles = (theme: AppTheme, isDark = true) =>
     },
     postVentBtn: {
       height: 33,
+      flexShrink: 0,
       flexDirection: 'row',
       alignItems: 'center',
       gap: 5,
-      paddingHorizontal: 13,
+      paddingHorizontal: 12,
       borderRadius: 999,
       backgroundColor: VENT_RED,
       shadowColor: VENT_RED,
