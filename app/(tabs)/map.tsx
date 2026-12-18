@@ -37,6 +37,7 @@ import { useResponsiveLayout } from '../../src/hooks/useResponsiveLayout';
 import { runtimeConfig } from '../../src/config/runtime';
 import { OrderAheadService } from '../../src/services/OrderAheadService';
 import { CrewPresenceService, PublicCrewMember } from '../../src/services/CrewPresenceService';
+import { getProfileAvatarSource } from '../../src/utils/profilePresentation';
 import {
   AirportGroundTransportItem,
   AirportTransitRoute,
@@ -3822,12 +3823,32 @@ export default function MapScreen() {
         tabBarHeight={tabBarHeight}
         userProfile={{
           fullName: profile.fullName,
-          avatarUri: profile.avatarUri,
+          avatarUri: (() => {
+            const src = getProfileAvatarSource(profile);
+            return (typeof src === 'object' && src && 'uri' in src ? src.uri : undefined) || profile.avatarUri;
+          })(),
           roleLabel: profile.roleLabel,
           airline: profile.airline,
           aircraft: profile.aircraft
         }}
-        onMePress={() => router.push('/profile')}
+        onMePress={() => {
+          const src = getProfileAvatarSource(profile);
+          const resolvedAvatar =
+            (typeof src === 'object' && src && 'uri' in src ? src.uri : undefined) || profile.avatarUri;
+          setSelectedLocation(null);
+          setSelectedPublicCrew({
+            userId: user?.id || 'me',
+            fullName: profile.fullName || 'Crew Member',
+            roleLabel: profile.roleLabel || 'Crew',
+            airline: profile.airline || 'YoFly Crew',
+            baseAirport: profile.baseAirport || activeAirportCode,
+            avatarUri: resolvedAvatar,
+            airportCode: activeAirportCode,
+            latitude: userLocation?.latitude ?? activeAirportCenter.latitude,
+            longitude: userLocation?.longitude ?? activeAirportCenter.longitude,
+            updatedAt: new Date().toISOString(),
+          });
+        }}
         onLocateMeRequest={() => void handleLocateMeRequest()}
         showLegend={false}
         selectedTerminalZone={selectedTerminalZone}
@@ -4317,14 +4338,25 @@ export default function MapScreen() {
             </View>
           )}
 
-          {/* Row 2: Active Public Crew Mingle Card OR Active Liquid Glass Place Card */}
+          {/* Row 2: Active Public Crew / Self Profile Card OR Active Liquid Glass Place Card */}
           {keyboardHeight === 0 && selectedPublicCrew && !selectedLocation ? (() => {
+            const isSelfCard =
+              selectedPublicCrew.userId === 'me' ||
+              Boolean(user?.id && selectedPublicCrew.userId === user.id);
+            const isCardPublic = isSelfCard ? isPublicOnMap : true;
+            const accentHex = isCardPublic ? '#10B981' : '#38BDF8';
             const minsAgo = Math.max(
               1,
               Math.round((Date.now() - new Date(selectedPublicCrew.updatedAt).getTime()) / 60000)
             );
-            const activeLabel = minsAgo < 2 ? 'Active just now' : `Active ${minsAgo}m ago`;
-            const crewDist = userLocation
+            const activeLabel = isSelfCard
+              ? isPublicOnMap
+                ? 'Visible to verified crew nearby'
+                : 'Private · Only you can see your pin'
+              : minsAgo < 2
+                ? 'Active just now'
+                : `Active ${minsAgo}m ago`;
+            const crewDist = !isSelfCard && userLocation
               ? (() => {
                   const miles = getDistanceMiles(userLocation, {
                     latitude: selectedPublicCrew.latitude,
@@ -4348,10 +4380,10 @@ export default function MapScreen() {
                 {Platform.OS === 'ios' ? (
                   <BlurView intensity={78} tint={isDark ? 'dark' : 'light'} style={StyleSheet.absoluteFill} />
                 ) : null}
-                <View style={[styles.selectedCardAccentBar, { backgroundColor: '#10B981' }]} />
+                <View style={[styles.selectedCardAccentBar, { backgroundColor: accentHex }]} />
 
                 <View style={styles.selectedCardHeader}>
-                  <View style={styles.crewMingleAvatarWrap}>
+                  <View style={[styles.crewMingleAvatarWrap, { borderColor: accentHex }]}>
                     {selectedPublicCrew.avatarUri ? (
                       <Image source={{ uri: selectedPublicCrew.avatarUri }} style={styles.crewMingleAvatar} />
                     ) : (
@@ -4359,15 +4391,18 @@ export default function MapScreen() {
                         <Text style={styles.crewMingleAvatarText}>{initials}</Text>
                       </View>
                     )}
-                    <View style={styles.crewMingleOnlineDot} />
+                    <View style={[styles.crewMingleOnlineDot, { backgroundColor: accentHex }]} />
                   </View>
 
                   <View style={styles.selectedCardTitleWrap}>
                     <View style={styles.selectedCardCategoryRow}>
-                      <Text style={[styles.selectedCardCategory, { color: '#10B981' }]}>
+                      <Text style={[styles.selectedCardCategory, { color: accentHex }]}>
                         {selectedPublicCrew.roleLabel}
                       </Text>
                       <Text style={styles.selectedCardLabelBadge}>{selectedPublicCrew.baseAirport} Base</Text>
+                      <Text style={[styles.selectedCardLabelBadge, { color: accentHex }]}>
+                        {isCardPublic ? 'Public' : 'Private'}
+                      </Text>
                       {crewDist ? <Text style={styles.selectedCardLabelBadge}>{crewDist}</Text> : null}
                     </View>
                     <Text style={styles.selectedCardTitle} numberOfLines={1}>
@@ -4388,31 +4423,76 @@ export default function MapScreen() {
                 </View>
 
                 <View style={styles.selectedCardActions}>
-                  <TouchableOpacity
-                    style={[styles.actionPrimaryButton, { backgroundColor: '#10B981' }]}
-                    onPress={() => {
-                      setSelectedPublicCrew(null);
-                      router.push('/chat');
-                    }}
-                  >
-                    <Ionicons name="chatbubbles" size={15} color="#FFFFFF" />
-                    <Text style={styles.actionPrimaryText}>Say Hi in Crew Chat</Text>
-                  </TouchableOpacity>
-                  <TouchableOpacity
-                    style={styles.actionSecondaryButton}
-                    onPress={() => {
-                      focusMap(
-                        {
-                          latitude: selectedPublicCrew.latitude,
-                          longitude: selectedPublicCrew.longitude,
-                        },
-                        DETAIL_DELTA
-                      );
-                    }}
-                  >
-                    <Ionicons name="locate-outline" size={15} color={theme.colors.text} />
-                    <Text style={styles.actionSecondaryText}>Focus</Text>
-                  </TouchableOpacity>
+                  {isSelfCard ? (
+                    <>
+                      <TouchableOpacity
+                        style={[
+                          styles.actionPrimaryButton,
+                          { backgroundColor: isPublicOnMap ? '#334155' : '#10B981' },
+                        ]}
+                        disabled={isTogglingPublicPresence}
+                        onPress={() => handleToggleMapPublicSharing()}
+                      >
+                        <Ionicons
+                          name={isPublicOnMap ? 'lock-closed-outline' : 'radio'}
+                          size={15}
+                          color="#FFFFFF"
+                        />
+                        <Text style={styles.actionPrimaryText}>
+                          {isPublicOnMap ? 'Switch to Private' : 'Enable Public Sharing'}
+                        </Text>
+                      </TouchableOpacity>
+                      <TouchableOpacity
+                        style={styles.actionSecondaryButton}
+                        onPress={() => {
+                          if (userLocation) {
+                            focusMap(userLocation, DETAIL_DELTA);
+                          }
+                        }}
+                      >
+                        <Ionicons name="locate-outline" size={15} color={theme.colors.text} />
+                        <Text style={styles.actionSecondaryText}>Focus</Text>
+                      </TouchableOpacity>
+                    </>
+                  ) : (
+                    <>
+                      <TouchableOpacity
+                        style={[styles.actionPrimaryButton, { backgroundColor: '#10B981' }]}
+                        onPress={() => {
+                          setSelectedPublicCrew(null);
+                          router.push('/chat');
+                        }}
+                      >
+                        <Ionicons name="chatbubbles" size={15} color="#FFFFFF" />
+                        <Text style={styles.actionPrimaryText}>Say Hi</Text>
+                      </TouchableOpacity>
+                      {!isPublicOnMap ? (
+                        <TouchableOpacity
+                          style={styles.actionSecondaryButton}
+                          disabled={isTogglingPublicPresence}
+                          onPress={() => handleToggleMapPublicSharing()}
+                        >
+                          <Ionicons name="radio" size={14} color="#10B981" />
+                          <Text style={[styles.actionSecondaryText, { color: '#10B981' }]}>Go Public</Text>
+                        </TouchableOpacity>
+                      ) : null}
+                      <TouchableOpacity
+                        style={styles.actionSecondaryButton}
+                        onPress={() => {
+                          focusMap(
+                            {
+                              latitude: selectedPublicCrew.latitude,
+                              longitude: selectedPublicCrew.longitude,
+                            },
+                            DETAIL_DELTA
+                          );
+                        }}
+                      >
+                        <Ionicons name="locate-outline" size={15} color={theme.colors.text} />
+                        <Text style={styles.actionSecondaryText}>Focus</Text>
+                      </TouchableOpacity>
+                    </>
+                  )}
                 </View>
               </View>
             );

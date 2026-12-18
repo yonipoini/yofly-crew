@@ -942,11 +942,61 @@ export const CrewMapboxView = React.memo(function CrewMapboxView({
             coordinate={[userLocation.longitude, userLocation.latitude]}
           >
             <TouchableOpacity
-              activeOpacity={0.82}
-              onPress={onMePress}
+              activeOpacity={0.85}
+              onPress={() => {
+                lastMarkerSelectedTime.current = Date.now();
+                onMePress?.();
+              }}
               style={styles.mapboxMeMarkerWrap}
             >
-              <View style={styles.meMarkerLabel}>
+              <View style={styles.meAvatarStage}>
+                <View
+                  style={[
+                    styles.meMarkerPulseHalo,
+                    isPublicOnMap && { backgroundColor: 'rgba(16, 185, 129, 0.34)' },
+                  ]}
+                />
+                <View
+                  style={[
+                    styles.meAvatarRing,
+                    {
+                      backgroundColor: isPublicOnMap ? '#10B981' : '#38BDF8',
+                      shadowColor: isPublicOnMap ? '#10B981' : '#38BDF8',
+                    },
+                  ]}
+                >
+                  {userProfile?.avatarUri ? (
+                    <Image
+                      source={{ uri: userProfile.avatarUri }}
+                      style={styles.meMiniAvatar}
+                    />
+                  ) : (
+                    <View style={styles.meAvatarFallback}>
+                      <Text style={styles.meAvatarInitials}>
+                        {getCrewInitials(userProfile?.fullName || firstName || 'Me')}
+                      </Text>
+                    </View>
+                  )}
+                  <View
+                    style={[
+                      styles.meStatusPip,
+                      { backgroundColor: isPublicOnMap ? '#10B981' : '#0F172A' },
+                    ]}
+                  >
+                    <Ionicons
+                      name={isPublicOnMap ? 'radio' : 'lock-closed'}
+                      size={8}
+                      color={isPublicOnMap ? '#FFFFFF' : '#94A3B8'}
+                    />
+                  </View>
+                </View>
+              </View>
+              <View
+                style={[
+                  styles.meMarkerLabel,
+                  isPublicOnMap && { borderColor: 'rgba(16, 185, 129, 0.55)' },
+                ]}
+              >
                 <Text style={styles.meMarkerLabelText} numberOfLines={1}>
                   {firstName || 'Me'}
                 </Text>
@@ -957,31 +1007,9 @@ export const CrewMapboxView = React.memo(function CrewMapboxView({
                   ]}
                   numberOfLines={1}
                 >
-                  {isPublicOnMap ? '● Public on Map' : '🔒 Private'}
+                  {isPublicOnMap ? '● Public' : '🔒 Private'}
                 </Text>
               </View>
-              <View
-                style={[
-                  styles.meMarkerPulseHalo,
-                  isPublicOnMap && { backgroundColor: 'rgba(16, 185, 129, 0.32)' },
-                ]}
-              />
-              {userProfile?.avatarUri ? (
-                <Image
-                  source={{ uri: userProfile.avatarUri }}
-                  style={[
-                    styles.meMiniAvatar,
-                    { borderColor: isPublicOnMap ? '#10B981' : '#007AFF' },
-                  ]}
-                />
-              ) : (
-                <View
-                  style={[
-                    styles.meMarkerBlueDot,
-                    isPublicOnMap && { backgroundColor: '#10B981' },
-                  ]}
-                />
-              )}
             </TouchableOpacity>
           </Mapbox.MarkerView>
         )}
@@ -1379,17 +1407,65 @@ const createStyles = (theme: AppTheme, isDark: boolean) =>
       elevation: 4,
     },
     mapboxMeMarkerWrap: {
-      width: 120, // Expanded width to prevent name truncation
-      height: 44,
+      width: 124,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    meAvatarStage: {
+      width: 64,
+      height: 64,
       alignItems: 'center',
       justifyContent: 'center',
     },
     meMarkerPulseHalo: {
       position: 'absolute',
-      width: 26,
-      height: 26,
-      borderRadius: 13,
-      backgroundColor: 'rgba(0, 122, 255, 0.25)',
+      width: 62,
+      height: 62,
+      borderRadius: 31,
+      backgroundColor: 'rgba(56, 189, 248, 0.24)',
+    },
+    meAvatarRing: {
+      width: 52,
+      height: 52,
+      borderRadius: 26,
+      padding: 3,
+      alignItems: 'center',
+      justifyContent: 'center',
+      shadowOffset: { width: 0, height: 4 },
+      shadowOpacity: 0.45,
+      shadowRadius: 8,
+      elevation: 8,
+    },
+    meMiniAvatar: {
+      width: 46,
+      height: 46,
+      borderRadius: 23,
+      backgroundColor: '#0B1220',
+    },
+    meAvatarFallback: {
+      width: 46,
+      height: 46,
+      borderRadius: 23,
+      backgroundColor: '#1E293B',
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    meAvatarInitials: {
+      color: '#FFFFFF',
+      fontSize: 16,
+      fontWeight: '900',
+    },
+    meStatusPip: {
+      position: 'absolute',
+      right: -2,
+      bottom: -2,
+      width: 18,
+      height: 18,
+      borderRadius: 9,
+      alignItems: 'center',
+      justifyContent: 'center',
+      borderWidth: 2,
+      borderColor: '#06070B',
     },
     meMarkerBlueDot: {
       width: 18,
@@ -1404,100 +1480,91 @@ const createStyles = (theme: AppTheme, isDark: boolean) =>
       shadowRadius: 2,
       elevation: 4,
     },
-    meMiniAvatar: {
-      width: 30,
-      height: 30,
-      borderRadius: 15,
-      borderWidth: 2.5,
-      borderColor: '#007AFF',
-      backgroundColor: '#0B1220',
-    },
     publicCrewWrap: {
-      width: 84,
+      width: 98,
       alignItems: 'center',
       justifyContent: 'center',
     },
     publicCrewAvatarRing: {
-      width: 38,
-      height: 38,
-      borderRadius: 19,
-      padding: 2,
+      width: 52,
+      height: 52,
+      borderRadius: 26,
+      padding: 3,
       backgroundColor: '#10B981',
       alignItems: 'center',
       justifyContent: 'center',
       shadowColor: '#10B981',
-      shadowOffset: { width: 0, height: 3 },
-      shadowOpacity: 0.45,
-      shadowRadius: 6,
-      elevation: 6,
+      shadowOffset: { width: 0, height: 4 },
+      shadowOpacity: 0.5,
+      shadowRadius: 8,
+      elevation: 8,
     },
     publicCrewAvatarImg: {
-      width: 34,
-      height: 34,
-      borderRadius: 17,
+      width: 46,
+      height: 46,
+      borderRadius: 23,
       backgroundColor: '#111827',
     },
     publicCrewAvatarFallback: {
-      width: 34,
-      height: 34,
-      borderRadius: 17,
+      width: 46,
+      height: 46,
+      borderRadius: 23,
       backgroundColor: '#1E1B4B',
       alignItems: 'center',
       justifyContent: 'center',
     },
     publicCrewAvatarInitials: {
       color: '#FFFFFF',
-      fontSize: 12,
+      fontSize: 16,
       fontWeight: '900',
     },
     publicCrewOnlinePip: {
       position: 'absolute',
       right: -1,
       bottom: -1,
-      width: 11,
-      height: 11,
-      borderRadius: 5.5,
+      width: 14,
+      height: 14,
+      borderRadius: 7,
       backgroundColor: '#10B981',
-      borderWidth: 2,
+      borderWidth: 2.5,
       borderColor: '#06070B',
     },
     publicCrewTag: {
-      marginTop: 2,
-      paddingHorizontal: 7,
-      paddingVertical: 2,
+      marginTop: 3,
+      paddingHorizontal: 9,
+      paddingVertical: 2.5,
       borderRadius: 999,
-      backgroundColor: 'rgba(6, 10, 18, 0.88)',
+      backgroundColor: 'rgba(6, 10, 18, 0.9)',
       borderWidth: 1,
-      borderColor: 'rgba(16, 185, 129, 0.45)',
+      borderColor: 'rgba(16, 185, 129, 0.5)',
     },
     publicCrewTagName: {
       color: '#FFFFFF',
-      fontSize: 9.5,
+      fontSize: 11,
       fontWeight: '800',
     },
     meMarkerLabel: {
-      position: 'absolute',
-      bottom: 24,
-      backgroundColor: 'rgba(10, 18, 28, 0.88)',
-      paddingHorizontal: 8,
+      marginTop: -2,
+      backgroundColor: 'rgba(10, 18, 28, 0.92)',
+      paddingHorizontal: 9,
       paddingVertical: 3,
       borderRadius: 10,
       borderWidth: 1,
-      borderColor: 'rgba(255, 255, 255, 0.15)',
+      borderColor: 'rgba(255, 255, 255, 0.18)',
       alignItems: 'center',
       justifyContent: 'center',
-      minWidth: 32,
+      minWidth: 52,
     },
     meMarkerLabelText: {
       color: '#FFFFFF',
-      fontSize: 10,
+      fontSize: 11,
       fontWeight: '800',
     },
     meMarkerLabelSubtext: {
-      color: '#38BDF8', // Sky blue accent color
-      fontSize: 8,
-      fontWeight: '600',
-      marginTop: 1,
+      color: '#38BDF8',
+      fontSize: 9,
+      fontWeight: '700',
+      marginTop: 0.5,
     },
     zoomControls: {
       position: 'absolute',
