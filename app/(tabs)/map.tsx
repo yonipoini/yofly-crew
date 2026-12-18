@@ -5047,40 +5047,6 @@ export default function MapScreen() {
                 <Ionicons name="chevron-down" size={14} color={theme.colors.textMuted} />
               </TouchableOpacity>
 
-              {(selectedTerminalZone !== 'ALL' || selectedFloorLevel !== 'ALL') ? (
-                <View style={styles.activeTerminalFilterPill}>
-                  {Platform.OS === 'ios' ? (
-                    <BlurView intensity={65} tint={isDark ? 'dark' : 'light'} style={StyleSheet.absoluteFill} />
-                  ) : null}
-                  <TouchableOpacity
-                    style={styles.activeTerminalFilterTouch}
-                    activeOpacity={0.8}
-                    onPress={() => {
-                      setTerminalSheetTab('ALL');
-                      setCollapsedTerminalSections({});
-                      setIsTerminalSelectorVisible(true);
-                    }}
-                  >
-                    <Ionicons name="navigate-circle-outline" size={13} color={theme.colors.accent} />
-                    <Text style={styles.activeTerminalFilterText} numberOfLines={1}>
-                      {getActiveSelectorLabel()}
-                    </Text>
-                  </TouchableOpacity>
-                  <TouchableOpacity
-                    hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-                    onPress={() => {
-                      setSelectedLocation(null);
-                      setSelectedDirectoryCategory('ALL');
-                      setSelectedTerminalZone('ALL');
-                      setSelectedFloorLevel('ALL');
-                      focusMap(activeAirportCenter, { latitudeDelta: 0.018, longitudeDelta: 0.018 });
-                    }}
-                  >
-                    <Ionicons name="close-circle" size={15} color={theme.colors.textMuted} />
-                  </TouchableOpacity>
-                </View>
-              ) : null}
-
               {/* Compact Side-by-Side Row: Transit + Private/Public Map Presence */}
               <View style={styles.rightQuickPillRow} pointerEvents="box-none">
                 {activeHubLayout.transitRoutes.length > 0 ? (
@@ -7619,28 +7585,6 @@ const createStyles = (theme: AppTheme, isDark: boolean) =>
     indoorSelectorPillText: {
       color: theme.colors.text,
       fontSize: 12,
-      fontWeight: '800',
-    },
-    activeTerminalFilterPill: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      overflow: 'hidden',
-      backgroundColor: isDark ? 'rgba(18, 20, 32, 0.72)' : 'rgba(255, 255, 255, 0.9)',
-      borderRadius: 16,
-      borderWidth: 1,
-      borderColor: isDark ? 'rgba(114, 221, 225, 0.45)' : 'rgba(47, 175, 192, 0.45)',
-      paddingHorizontal: 10,
-      paddingVertical: 5,
-      gap: 6,
-    },
-    activeTerminalFilterTouch: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      gap: 5,
-    },
-    activeTerminalFilterText: {
-      color: theme.colors.accent,
-      fontSize: 11.5,
       fontWeight: '800',
     },
     indoorCountBadge: {
