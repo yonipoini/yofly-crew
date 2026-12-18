@@ -749,6 +749,7 @@ const createStyles = (theme: AppTheme) =>
     },
     heroCopy: {
       flex: 1,
+      minWidth: 0,
       gap: 4,
     },
     avatarContainer: {
@@ -792,14 +793,17 @@ const createStyles = (theme: AppTheme) =>
     nameRow: {
       flexDirection: 'row',
       alignItems: 'center',
+      maxWidth: '100%',
       gap: 6,
     },
     verifiedIcon: {
       marginTop: 2,
+      flexShrink: 0,
     },
     title: {
+      flexShrink: 1,
       color: theme.colors.text,
-      fontSize: 24,
+      fontSize: 21,
       fontWeight: '900',
     },
     subtitle: {
@@ -1269,6 +1273,7 @@ const createStyles = (theme: AppTheme) =>
     inlineEditPencil: {
       width: 26,
       height: 26,
+      flexShrink: 0,
       borderRadius: 13,
       backgroundColor: theme.colors.accent + '18',
       borderWidth: 1,

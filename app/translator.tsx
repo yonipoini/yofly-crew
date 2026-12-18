@@ -25,16 +25,67 @@ import {
 import { AppTheme, useTheme } from '../src/theme/theme';
 
 const LANGUAGES = [
-  { code: 'es', label: 'Spanish (Spain)', flag: '🇪🇸' },
-  { code: 'es-419', label: 'Spanish (LatAm & Caribbean)', flag: '🇲🇽' },
-  { code: 'ja', label: 'Japanese', flag: '🇯🇵' },
-  { code: 'fr', label: 'French', flag: '🇫🇷' },
-  { code: 'de', label: 'German', flag: '🇩🇪' },
-  { code: 'pt', label: 'Portuguese', flag: '🇧🇷' },
-  { code: 'it', label: 'Italian', flag: '🇮🇹' },
-  { code: 'ko', label: 'Korean', flag: '🇰🇷' },
-  { code: 'zh-CN', label: 'Chinese', flag: '🇨🇳' },
+  { code: 'es', apiCode: 'es', speechLocale: 'es-ES', label: 'Spanish (Spain)', flag: '🇪🇸' },
+  { code: 'es-419', apiCode: 'es', speechLocale: 'es-MX', label: 'Spanish (LatAm & Caribbean)', flag: '🇲🇽' },
+  { code: 'ja', apiCode: 'ja', speechLocale: 'ja-JP', label: 'Japanese', flag: '🇯🇵' },
+  { code: 'fr', apiCode: 'fr', speechLocale: 'fr-FR', label: 'French', flag: '🇫🇷' },
+  { code: 'de', apiCode: 'de', speechLocale: 'de-DE', label: 'German', flag: '🇩🇪' },
+  { code: 'pt', apiCode: 'pt', speechLocale: 'pt-BR', label: 'Portuguese', flag: '🇧🇷' },
+  { code: 'it', apiCode: 'it', speechLocale: 'it-IT', label: 'Italian', flag: '🇮🇹' },
+  { code: 'ko', apiCode: 'ko', speechLocale: 'ko-KR', label: 'Korean', flag: '🇰🇷' },
+  { code: 'zh-CN', apiCode: 'zh-CN', speechLocale: 'zh-CN', label: 'Chinese', flag: '🇨🇳' },
 ];
+
+const getLanguageMeta = (code: string) =>
+  LANGUAGES.find((l) => l.code === code) || LANGUAGES[0];
+
+const normalizeTranslateCode = (code: string) =>
+  code === 'es-419' ? 'es' : code;
+
+const translateText = async (
+  text: string,
+  targetLangCode: string,
+  sourceLangCode = 'auto'
+): Promise<string> => {
+  const tl = normalizeTranslateCode(targetLangCode);
+  const sl = sourceLangCode === 'auto' ? 'auto' : normalizeTranslateCode(sourceLangCode);
+
+  try {
+    const googleUrl = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=${encodeURIComponent(
+      sl
+    )}&tl=${encodeURIComponent(tl)}&dt=t&q=${encodeURIComponent(text.trim())}`;
+    const response = await fetch(googleUrl);
+    if (response.ok) {
+      const result = await response.json();
+      if (Array.isArray(result?.[0])) {
+        const translated = result[0]
+          .map((item: any) => (Array.isArray(item) ? item[0] : ''))
+          .join('')
+          .trim();
+        if (translated) {
+          return translated;
+        }
+      }
+    }
+  } catch {
+    // Fall through to MyMemory
+  }
+
+  const mmSource = sl === 'auto' ? 'en' : sl;
+  const mmUrl = `https://api.mymemory.translated.net/get?q=${encodeURIComponent(
+    text.trim()
+  )}&langpair=${encodeURIComponent(`${mmSource}|${tl}`)}`;
+  const mmResponse = await fetch(mmUrl);
+  if (!mmResponse.ok) {
+    throw new Error(`Translation request failed with ${mmResponse.status}`);
+  }
+  const mmJson = await mmResponse.json();
+  const mmText = mmJson?.responseData?.translatedText;
+  if (typeof mmText === 'string' && mmText.trim().length > 0) {
+    return mmText.trim();
+  }
+  throw new Error('No translation returned from service');
+};
 
 interface TranslationHistoryItem {
   id: string;
@@ -305,15 +356,36 @@ const isSpeechSupported =
 function SpeechEventListener({
   setIsListening,
   setInputText,
+  onFinalTranscript,
 }: {
   setIsListening: (v: boolean) => void;
   setInputText: (t: string) => void;
+  onFinalTranscript: (t: string) => void;
 }) {
-  useSpeechRecognitionEvent('start', () => setIsListening(true));
-  useSpeechRecognitionEvent('end', () => setIsListening(false));
+  const latestTranscriptRef = React.useRef('');
+  const finalizedRef = React.useRef(false);
+
+  useSpeechRecognitionEvent('start', () => {
+    latestTranscriptRef.current = '';
+    finalizedRef.current = false;
+    setIsListening(true);
+  });
+  useSpeechRecognitionEvent('end', () => {
+    setIsListening(false);
+    if (!finalizedRef.current && latestTranscriptRef.current.trim()) {
+      finalizedRef.current = true;
+      onFinalTranscript(latestTranscriptRef.current.trim());
+    }
+  });
   useSpeechRecognitionEvent('result', (event) => {
-    if (event.results && event.results[0]) {
-      setInputText(event.results[0].transcript);
+    const transcript = event.results?.[0]?.transcript;
+    if (transcript) {
+      latestTranscriptRef.current = transcript;
+      setInputText(transcript);
+      if ((event as any).isFinal && !finalizedRef.current) {
+        finalizedRef.current = true;
+        onFinalTranscript(transcript.trim());
+      }
     }
   });
   useSpeechRecognitionEvent('error', (event) => {
@@ -334,6 +406,7 @@ export default function TranslatorScreen() {
   const [inputText, setInputText] = useState('');
   const [translatedText, setTranslatedText] = useState('');
   const [targetLang, setTargetLang] = useState('es');
+  const [dictateDirection, setDictateDirection] = useState<'en-to-target' | 'target-to-en'>('en-to-target');
   const [isTranslating, setIsTranslating] = useState(false);
   const [history, setHistory] = useState<TranslationHistoryItem[]>([]);
   const [isListening, setIsListening] = useState(false);
@@ -415,31 +488,39 @@ export default function TranslatorScreen() {
       }
       setInputText('');
       setTranslatedText('');
+      const speechLang =
+        dictateDirection === 'en-to-target'
+          ? 'en-US'
+          : getLanguageMeta(targetLang).speechLocale;
       SpeechModule.start({
-        lang: 'en-US',
+        lang: speechLang,
         interimResults: true,
       });
     }
   };
 
-  const handleTranslate = async (text: string, langCode: string) => {
+  const handleTranslate = async (
+    text: string,
+    langCode: string,
+    sourceOverride?: string
+  ) => {
     if (!text.trim()) {
       setTranslatedText('');
       return;
     }
+    const effectiveTarget =
+      dictateDirection === 'target-to-en' && !sourceOverride ? 'en' : langCode;
+    const effectiveSource =
+      sourceOverride || (dictateDirection === 'target-to-en' ? getLanguageMeta(langCode).apiCode : 'auto');
+
     setIsTranslating(true);
     try {
-      const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=${langCode}&dt=t&q=${encodeURIComponent(
-        text.trim()
-      )}`;
-      const response = await fetch(url);
-      const result = await response.json();
-      const translated = result[0].map((item: any) => item[0]).join('');
+      const translated = await translateText(text, effectiveTarget, effectiveSource);
       setTranslatedText(translated);
-      void saveToHistory(text, translated, langCode);
+      void saveToHistory(text, translated, effectiveTarget);
     } catch (err) {
       console.warn('Real-time translation failed:', err);
-      Alert.alert('Translation Error', 'Unable to complete translation. Please check your internet connection.');
+      Alert.alert('Translation Error', 'Unable to complete translation right now. Please try again.');
     } finally {
       setIsTranslating(false);
     }
@@ -455,8 +536,12 @@ export default function TranslatorScreen() {
   const handleSpeakText = (text: string, langCode: string) => {
     if (text) {
       Speech.stop();
+      const speechLocale =
+        dictateDirection === 'target-to-en'
+          ? 'en-US'
+          : getLanguageMeta(langCode).speechLocale;
       Speech.speak(text, {
-        language: langCode,
+        language: speechLocale,
         pitch: 1.0,
         rate: 0.9,
       });
@@ -502,7 +587,7 @@ export default function TranslatorScreen() {
   };
 
   // Handle parsing menu text into structured dish cards
-  const handleTranslateMenuText = async (rawMenuText: string, langCode: string) => {
+  const handleTranslateMenuText = async (rawMenuText: string, _langCode: string) => {
     if (!rawMenuText.trim()) return;
 
     setIsScanningMenu(true);
@@ -510,42 +595,61 @@ export default function TranslatorScreen() {
       const lines = rawMenuText
         .split('\n')
         .map((l) => l.trim())
-        .filter((l) => l.length > 2);
+        .filter((l) => l.length > 2)
+        .slice(0, 12);
 
-      const items: ParsedMenuItem[] = [];
-
-      for (let i = 0; i < Math.min(lines.length, 10); i++) {
-        const line = lines[i];
-        const { cleanText, price } = extractPrice(line);
-
-        const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=en&dt=t&q=${encodeURIComponent(
-          cleanText
-        )}`;
-        const res = await fetch(url);
-        const json = await res.json();
-        const translated = json[0]?.map((item: any) => item[0]).join('') || cleanText;
-
-        const tags = detectDietaryTags(cleanText + ' ' + translated);
-
-        items.push({
-          id: `menu-item-${Date.now()}-${i}`,
-          originalText: cleanText,
-          translatedText: translated,
-          price,
-          dietaryTags: tags,
-        });
+      if (lines.length === 0) {
+        setParsedMenuItems([]);
+        return;
       }
+
+      const parsedLines = lines.map((line) => extractPrice(line));
+      const cleanBatch = parsedLines.map((entry) => entry.cleanText || ' ').join('\n');
+      let translatedLines: string[] = [];
+
+      try {
+        const batchTranslated = await translateText(cleanBatch, 'en', 'auto');
+        const splitLines = batchTranslated.split('\n').map((s) => s.trim());
+        if (splitLines.length === parsedLines.length) {
+          translatedLines = splitLines;
+        }
+      } catch {
+        // Fall back to per-line below
+      }
+
+      if (translatedLines.length !== parsedLines.length) {
+        translatedLines = await Promise.all(
+          parsedLines.map(async (entry) => {
+            try {
+              return await translateText(entry.cleanText, 'en', 'auto');
+            } catch {
+              return entry.cleanText;
+            }
+          })
+        );
+      }
+
+      const items: ParsedMenuItem[] = parsedLines.map((entry, i) => {
+        const translated = translatedLines[i] || entry.cleanText;
+        return {
+          id: `menu-item-${Date.now()}-${i}`,
+          originalText: entry.cleanText,
+          translatedText: translated,
+          price: entry.price,
+          dietaryTags: detectDietaryTags(`${entry.cleanText} ${translated}`),
+        };
+      });
 
       setParsedMenuItems(items);
     } catch (err) {
       console.warn('Failed to parse menu:', err);
-      Alert.alert('Menu Error', 'Could not parse menu lines. Please try again.');
+      Alert.alert('Menu Error', 'Could not translate menu lines right now. Please try again.');
     } finally {
       setIsScanningMenu(false);
     }
   };
 
-  // Handle Photo Picker / Scan
+  // Handle Photo Picker / Scan with real OCR
   const handlePickMenuPhoto = async (useCamera: boolean = false) => {
     try {
       let result;
@@ -557,8 +661,9 @@ export default function TranslatorScreen() {
         }
         result = await ImagePicker.launchCameraAsync({
           mediaTypes: ['images'],
-          quality: 0.8,
-          allowsEditing: true,
+          base64: true,
+          quality: 0.45,
+          allowsEditing: false,
         });
       } else {
         const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
@@ -568,41 +673,78 @@ export default function TranslatorScreen() {
         }
         result = await ImagePicker.launchImageLibraryAsync({
           mediaTypes: ['images'],
-          quality: 0.8,
-          allowsEditing: true,
+          base64: true,
+          quality: 0.45,
+          allowsEditing: false,
         });
       }
 
       if (!result.canceled && result.assets && result.assets[0]) {
-        const imageUri = result.assets[0].uri;
-        setSelectedMenuImage(imageUri);
+        const asset = result.assets[0];
+        setSelectedMenuImage(asset.uri);
         setIsScanningMenu(true);
 
-        // Simulate high-precision OCR menu extraction
-        setTimeout(() => {
-          const sampleExtractedMenu =
-            "Entrantes / Starters\n" +
-            "Patatas Bravas con salsa picante €6.50\n" +
-            "Gambas al ajillo frescas €12.00\n" +
-            "Pulpo a la Gallega con pimentón €16.50\n" +
-            "Croquetas de Jamón Ibérico €8.00\n" +
-            "Gazpacho Andaluz frío €5.50\n" +
-            "Sangría de la casa (1 Litro) €14.00";
+        if (!asset.base64) {
+          setIsScanningMenu(false);
+          Alert.alert(
+            'Photo Unreadable',
+            'Could not read image data from that photo. Please try again or paste the menu text below.'
+          );
+          return;
+        }
 
-          setMenuInputText(sampleExtractedMenu);
-          handleTranslateMenuText(sampleExtractedMenu, menuTargetLang);
-        }, 1500);
+        const mimeType = asset.mimeType || 'image/jpeg';
+        const formData = new FormData();
+        formData.append('apikey', process.env.EXPO_PUBLIC_OCR_SPACE_API_KEY || 'helloworld');
+        formData.append('base64Image', `data:${mimeType};base64,${asset.base64}`);
+        formData.append('OCREngine', '2');
+        formData.append('scale', 'true');
+        formData.append('isTable', 'true');
+
+        const ocrResponse = await fetch('https://api.ocr.space/parse/image', {
+          method: 'POST',
+          body: formData,
+        });
+
+        if (!ocrResponse.ok) {
+          throw new Error(`OCR service returned ${ocrResponse.status}`);
+        }
+
+        const ocrJson = await ocrResponse.json();
+        const extractedText = String(ocrJson?.ParsedResults?.[0]?.ParsedText || '').trim();
+
+        if (!extractedText) {
+          setIsScanningMenu(false);
+          Alert.alert(
+            'No Text Detected',
+            'Could not read clear menu text from that photo. Try a closer, well-lit shot or paste menu text below.'
+          );
+          return;
+        }
+
+        setMenuInputText(extractedText);
+        await handleTranslateMenuText(extractedText, menuTargetLang);
       }
     } catch (err) {
-      console.warn('Failed to select menu photo:', err);
-      Alert.alert('Error', 'Unable to load photo.');
+      console.warn('Failed to scan menu photo:', err);
+      setIsScanningMenu(false);
+      Alert.alert(
+        'Menu Scan Failed',
+        'Could not scan that menu photo right now. Please try a clearer photo or paste the menu text below.'
+      );
     }
   };
 
   return (
     <SafeAreaView style={styles.container} edges={['top', 'left', 'right']}>
       {isSpeechSupported && (
-        <SpeechEventListener setIsListening={setIsListening} setInputText={setInputText} />
+        <SpeechEventListener
+          setIsListening={setIsListening}
+          setInputText={setInputText}
+          onFinalTranscript={(finalText) => {
+            void handleTranslate(finalText, targetLang);
+          }}
+        />
       )}
       {/* Header */}
       <View style={styles.header}>
@@ -704,6 +846,46 @@ export default function TranslatorScreen() {
                     );
                   })}
                 </ScrollView>
+              </View>
+
+              {/* Dictation & Translation Direction */}
+              <View style={styles.directionToggleRow}>
+                <TouchableOpacity
+                  style={[
+                    styles.directionChip,
+                    dictateDirection === 'en-to-target' && styles.directionChipActive,
+                  ]}
+                  onPress={() => setDictateDirection('en-to-target')}
+                  activeOpacity={0.8}
+                >
+                  <Text
+                    style={[
+                      styles.directionChipText,
+                      dictateDirection === 'en-to-target' && styles.directionChipTextActive,
+                    ]}
+                    numberOfLines={1}
+                  >
+                    Speak English → {getLanguageMeta(targetLang).flag}
+                  </Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={[
+                    styles.directionChip,
+                    dictateDirection === 'target-to-en' && styles.directionChipActive,
+                  ]}
+                  onPress={() => setDictateDirection('target-to-en')}
+                  activeOpacity={0.8}
+                >
+                  <Text
+                    style={[
+                      styles.directionChipText,
+                      dictateDirection === 'target-to-en' && styles.directionChipTextActive,
+                    ]}
+                    numberOfLines={1}
+                  >
+                    Speak {getLanguageMeta(targetLang).flag} → English
+                  </Text>
+                </TouchableOpacity>
               </View>
 
               {/* Input Box */}
@@ -1584,5 +1766,33 @@ const createStyles = (theme: AppTheme, isDark: boolean) =>
       fontSize: 13,
       lineHeight: 18,
       marginTop: 6,
+    },
+    directionToggleRow: {
+      flexDirection: 'row',
+      gap: 8,
+      marginBottom: theme.spacing.sm,
+    },
+    directionChip: {
+      flex: 1,
+      paddingVertical: 8,
+      paddingHorizontal: 10,
+      borderRadius: 10,
+      borderWidth: 1,
+      borderColor: theme.colors.border,
+      backgroundColor: theme.colors.cardSoft,
+      alignItems: 'center',
+    },
+    directionChipActive: {
+      borderColor: theme.colors.accent,
+      backgroundColor: theme.colors.accent + '18',
+    },
+    directionChipText: {
+      color: theme.colors.textMuted,
+      fontSize: 12,
+      fontWeight: '700',
+    },
+    directionChipTextActive: {
+      color: theme.colors.accent,
+      fontWeight: '800',
     },
   });
