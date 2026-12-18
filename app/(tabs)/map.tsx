@@ -5042,7 +5042,13 @@ export default function MapScreen() {
                   Terminals & Transit
                 </Text>
                 <View style={styles.indoorCountBadge}>
-                  <Text style={styles.indoorCountBadgeText}>{displayedLocations.length}</Text>
+                  <Text style={styles.indoorCountBadgeText}>
+                    {selectedFloorLevel === 'ALL'
+                      ? 'All'
+                      : selectedFloorLevel === 'AS_GATES'
+                        ? 'Gates'
+                        : `L${selectedFloorLevel}`}
+                  </Text>
                 </View>
                 <Ionicons name="chevron-down" size={14} color={theme.colors.textMuted} />
               </TouchableOpacity>
