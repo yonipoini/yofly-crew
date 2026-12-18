@@ -1,5 +1,6 @@
 import React, { useMemo, useEffect, useRef, useState } from 'react';
-import { Image, Platform, StyleSheet, View, TouchableOpacity, Text } from 'react-native';
+import { Image, ImageSourcePropType, Platform, StyleSheet, View, TouchableOpacity, Text } from 'react-native';
+import { getProfileAvatarSource } from '../utils/profilePresentation';
 import Mapbox from '@rnmapbox/maps';
 import { BlurView } from 'expo-blur';
 import { Ionicons } from '@expo/vector-icons';
@@ -129,6 +130,7 @@ interface CrewMapboxViewProps {
   userProfile?: {
     fullName: string;
     avatarUri?: string;
+    avatarSource?: ImageSourcePropType | null;
     roleLabel?: string;
     airline?: string;
     aircraft?: string;
@@ -965,18 +967,26 @@ export const CrewMapboxView = React.memo(function CrewMapboxView({
                     },
                   ]}
                 >
-                  {userProfile?.avatarUri ? (
-                    <Image
-                      source={{ uri: userProfile.avatarUri }}
-                      style={styles.meMiniAvatar}
-                    />
-                  ) : (
-                    <View style={styles.meAvatarFallback}>
-                      <Text style={styles.meAvatarInitials}>
-                        {getCrewInitials(userProfile?.fullName || firstName || 'Me')}
-                      </Text>
-                    </View>
-                  )}
+                  {(() => {
+                    const meAvatarSource =
+                      userProfile?.avatarSource ||
+                      getProfileAvatarSource({
+                        fullName: userProfile?.fullName || '',
+                        avatarUri: userProfile?.avatarUri,
+                      });
+                    return meAvatarSource ? (
+                      <Image
+                        source={meAvatarSource}
+                        style={styles.meMiniAvatar}
+                      />
+                    ) : (
+                      <View style={styles.meAvatarFallback}>
+                        <Text style={styles.meAvatarInitials}>
+                          {getCrewInitials(userProfile?.fullName || firstName || 'Me')}
+                        </Text>
+                      </View>
+                    );
+                  })()}
                   <View
                     style={[
                       styles.meStatusPip,
@@ -1007,7 +1017,7 @@ export const CrewMapboxView = React.memo(function CrewMapboxView({
                   ]}
                   numberOfLines={1}
                 >
-                  {isPublicOnMap ? '● Public' : '🔒 Private'}
+                  {isPublicOnMap ? '● Public Mode' : '🔒 Private Mode'}
                 </Text>
               </View>
             </TouchableOpacity>
@@ -1038,15 +1048,21 @@ export const CrewMapboxView = React.memo(function CrewMapboxView({
                 style={styles.publicCrewWrap}
               >
                 <View style={styles.publicCrewAvatarRing}>
-                  {member.avatarUri ? (
-                    <Image source={{ uri: member.avatarUri }} style={styles.publicCrewAvatarImg} />
-                  ) : (
-                    <View style={styles.publicCrewAvatarFallback}>
-                      <Text style={styles.publicCrewAvatarInitials}>
-                        {getCrewInitials(member.fullName)}
-                      </Text>
-                    </View>
-                  )}
+                  {(() => {
+                    const memberAvatarSource = getProfileAvatarSource({
+                      fullName: member.fullName,
+                      avatarUri: member.avatarUri,
+                    });
+                    return memberAvatarSource ? (
+                      <Image source={memberAvatarSource} style={styles.publicCrewAvatarImg} />
+                    ) : (
+                      <View style={styles.publicCrewAvatarFallback}>
+                        <Text style={styles.publicCrewAvatarInitials}>
+                          {getCrewInitials(member.fullName)}
+                        </Text>
+                      </View>
+                    );
+                  })()}
                   <View style={styles.publicCrewOnlinePip} />
                 </View>
                 <View style={styles.publicCrewTag}>

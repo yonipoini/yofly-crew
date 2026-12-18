@@ -3823,10 +3823,7 @@ export default function MapScreen() {
         tabBarHeight={tabBarHeight}
         userProfile={{
           fullName: profile.fullName,
-          avatarUri: (() => {
-            const src = getProfileAvatarSource(profile);
-            return (typeof src === 'object' && src && 'uri' in src ? src.uri : undefined) || profile.avatarUri;
-          })(),
+          avatarUri: profile.avatarUri,
           roleLabel: profile.roleLabel,
           airline: profile.airline,
           aircraft: profile.aircraft
@@ -4345,17 +4342,15 @@ export default function MapScreen() {
               Boolean(user?.id && selectedPublicCrew.userId === user.id);
             const isCardPublic = isSelfCard ? isPublicOnMap : true;
             const accentHex = isCardPublic ? '#10B981' : '#38BDF8';
+            const cardAvatarSource = getProfileAvatarSource({
+              fullName: selectedPublicCrew.fullName,
+              avatarUri: selectedPublicCrew.avatarUri,
+            });
             const minsAgo = Math.max(
               1,
               Math.round((Date.now() - new Date(selectedPublicCrew.updatedAt).getTime()) / 60000)
             );
-            const activeLabel = isSelfCard
-              ? isPublicOnMap
-                ? 'Visible to verified crew nearby'
-                : 'Private · Only you can see your pin'
-              : minsAgo < 2
-                ? 'Active just now'
-                : `Active ${minsAgo}m ago`;
+            const activeLabel = minsAgo < 2 ? 'Active just now' : `Active ${minsAgo}m ago`;
             const crewDist = !isSelfCard && userLocation
               ? (() => {
                   const miles = getDistanceMiles(userLocation, {
@@ -4384,8 +4379,8 @@ export default function MapScreen() {
 
                 <View style={styles.selectedCardHeader}>
                   <View style={[styles.crewMingleAvatarWrap, { borderColor: accentHex }]}>
-                    {selectedPublicCrew.avatarUri ? (
-                      <Image source={{ uri: selectedPublicCrew.avatarUri }} style={styles.crewMingleAvatar} />
+                    {cardAvatarSource ? (
+                      <Image source={cardAvatarSource} style={styles.crewMingleAvatar} />
                     ) : (
                       <View style={styles.crewMingleAvatarFallback}>
                         <Text style={styles.crewMingleAvatarText}>{initials}</Text>
@@ -4401,7 +4396,7 @@ export default function MapScreen() {
                       </Text>
                       <Text style={styles.selectedCardLabelBadge}>{selectedPublicCrew.baseAirport} Base</Text>
                       <Text style={[styles.selectedCardLabelBadge, { color: accentHex }]}>
-                        {isCardPublic ? 'Public' : 'Private'}
+                        {isCardPublic ? 'Public Mode' : 'Private Mode'}
                       </Text>
                       {crewDist ? <Text style={styles.selectedCardLabelBadge}>{crewDist}</Text> : null}
                     </View>
@@ -4409,7 +4404,9 @@ export default function MapScreen() {
                       {selectedPublicCrew.fullName}
                     </Text>
                     <Text style={styles.crewMingleSub} numberOfLines={1}>
-                      {selectedPublicCrew.airline} · {activeLabel}
+                      {isSelfCard
+                        ? selectedPublicCrew.airline
+                        : `${selectedPublicCrew.airline} · ${activeLabel}`}
                     </Text>
                   </View>
 
