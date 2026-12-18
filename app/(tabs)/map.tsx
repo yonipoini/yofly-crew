@@ -4826,7 +4826,7 @@ export default function MapScreen() {
         isDark={isDark}
       />
 
-      {displayMode === 'AIRPORT' && !isNavigating ? (() => {
+      {!isNavigating ? (() => {
         const primaryTsa = mapTsaUpdates[0];
         const statusColor = !primaryTsa
           ? theme.colors.textMuted
@@ -4842,7 +4842,7 @@ export default function MapScreen() {
           <TouchableOpacity
             style={[
               styles.floatingTsaPill,
-              { top: activeHubLayout ? hubTop + 106 : hubTop + 60 },
+              { top: hubTop + 60 },
             ]}
             activeOpacity={0.85}
             onPress={() => setIsTsaModalVisible(true)}

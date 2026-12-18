@@ -4,7 +4,6 @@ import {
   AppState,
   Image,
   Linking,
-  Modal,
   Platform,
   RefreshControl,
   ScrollView,
@@ -106,7 +105,6 @@ export default function HomeScreen() {
   const [snapshot, setSnapshot] = useState<CrewOpsSnapshot | null>(null);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [isTSAModalVisible, setIsTSAModalVisible] = useState(false);
-  const [selectedSignal, setSelectedSignal] = useState<OpsSignal | null>(null);
   const [showAllDepartures, setShowAllDepartures] = useState(false);
   const [showAllArrivals, setShowAllArrivals] = useState(false);
   const { unreadCount } = useUnreadNotificationCount(user?.id);
@@ -289,7 +287,6 @@ export default function HomeScreen() {
     }
   };
 
-  const opsSignals = snapshot?.operationalSignals || [];
   const flightBoard = snapshot?.flightBoard || [];
   const weatherAlerts = snapshot?.weatherAlerts || [];
   const headlineAlerts = snapshot?.headlineAlerts || [];
@@ -313,98 +310,6 @@ export default function HomeScreen() {
   });
   const departures = prioritizedFlightBoard.filter((entry) => entry.movementType === 'departure');
   const arrivals = prioritizedFlightBoard.filter((entry) => entry.movementType === 'arrival');
-  const prioritySignal =
-    opsSignals.find((signal) => signal.urgency === 'critical') ||
-    opsSignals.find((signal) => signal.urgency === 'watch') ||
-    opsSignals[0];
-  const nextDeparture = departures[0];
-  const nextArrival = arrivals[0];
-  const statsCards = [
-    { label: 'Flights', value: String(prioritizedFlightBoard.length || 0) },
-    { label: 'TSA Posts', value: String(tsaUpdates.length || 0) },
-    { label: 'Alerts', value: String(headlineAlerts.length || 0) },
-  ];
-  const updatedLabel = snapshot
-    ? new Date(snapshot.collectedAt).toLocaleTimeString([], {
-        hour: 'numeric',
-        minute: '2-digit',
-      })
-    : 'Loading';
-  const topTsaUpdate = tsaUpdates[0];
-  const airportBriefCards = [
-    {
-      label: 'TSA focus',
-      value:
-        topTsaUpdate?.terminal
-          ? `${topTsaUpdate.terminal} ${topTsaUpdate.waitTimeMins}m`
-          : snapshot?.airportStatus.tsaWaitTimeMins != null
-            ? `${snapshot.airportStatus.tsaWaitTimeMins}m avg`
-            : 'Live pending',
-      detail:
-        topTsaUpdate?.sourceLabel
-          ? `${topTsaUpdate.sourceLabel} • ${topTsaUpdate.confidenceScore}% confidence`
-          : `Waiting on stronger ${activeAirportCode} checkpoint coverage`,
-      tone:
-        snapshot?.airportStatus.tsaWaitTimeMins != null && snapshot.airportStatus.tsaWaitTimeMins > 20
-          ? theme.colors.error
-          : theme.colors.accent,
-    },
-    {
-      label: 'Weather window',
-      value: snapshot?.weather?.flightCategory || 'WX pending',
-      detail: snapshot?.weather
-        ? `${snapshot.weather.conditionLabel} • ${snapshot.weather.wind}`
-        : `Weather feed is still syncing for ${activeAirportCode}`,
-      tone:
-        snapshot?.weather?.flightCategory && snapshot.weather.flightCategory !== 'VFR'
-          ? '#F59E0B'
-          : theme.colors.success,
-    },
-    {
-      label: 'Crew pulse',
-      value: headlineAlerts.length > 0 ? `${headlineAlerts.length} active` : 'Quiet flow',
-      detail:
-        headlineAlerts[0]?.title ||
-        `${departures.length} departures and ${arrivals.length} arrivals are on the board`,
-      tone: headlineAlerts.length > 0 ? theme.colors.primary : theme.colors.text,
-    },
-  ];
-  const briefingCards = [
-    {
-      key: 'priority',
-      icon: prioritySignal?.urgency === 'critical' ? 'warning' : 'pulse-outline',
-      label: prioritySignal?.urgency === 'critical' ? 'Priority watch' : 'Ops pulse',
-      title: prioritySignal?.value || 'Steady flow',
-      detail: prioritySignal?.detail || `${activeAirportCode} is quiet across the current crew feeds.`,
-      tone: prioritySignal ? getUrgencyColor(theme, prioritySignal.urgency) : theme.colors.success,
-      action: 'Review',
-      onPress: () => router.push('/alerts'),
-    },
-    {
-      key: 'departure',
-      icon: 'airplane-outline',
-      label: 'Next departure',
-      title: nextDeparture ? `${nextDeparture.flightNumber} ${nextDeparture.scheduledTime}` : 'No departure rows',
-      detail: nextDeparture
-        ? `${nextDeparture.route}${nextDeparture.gate ? ` • Gate ${nextDeparture.gate}` : ''}`
-        : 'Live departure rows will appear here when available.',
-      tone: nextDeparture ? getUrgencyColor(theme, nextDeparture.urgency) : theme.colors.textMuted,
-      action: 'Board',
-      onPress: () => router.push('/dashboard'),
-    },
-    {
-      key: 'arrival',
-      icon: 'swap-vertical-outline',
-      label: 'Inbound cue',
-      title: nextArrival ? `${nextArrival.flightNumber} ${nextArrival.scheduledTime}` : 'No arrival rows',
-      detail: nextArrival
-        ? `${nextArrival.route}${nextArrival.terminal ? ` • Terminal ${nextArrival.terminal}` : ''}`
-        : 'Inbound flow is quiet for this airport right now.',
-      tone: nextArrival ? getUrgencyColor(theme, nextArrival.urgency) : theme.colors.textMuted,
-      action: 'Map',
-      onPress: () => router.push('/map'),
-    },
-  ] as const;
 
   return (
     <SafeAreaView style={styles.container}>
@@ -480,103 +385,18 @@ export default function HomeScreen() {
             </TouchableOpacity>
           </View>
 
-          <View style={[styles.locationPill, effectiveOpsMode === 'DETECTED' && { borderColor: theme.colors.accent, backgroundColor: theme.colors.accent + '15' }]}>
-            <Ionicons name="location-sharp" size={14} color={theme.colors.accent} />
-            <Text style={[styles.locationPillText, effectiveOpsMode === 'DETECTED' && { color: theme.colors.accent, fontWeight: '700' }]}>
-              {effectiveOpsMode === 'DETECTED' ? `📍 Current Airport: ${activeAirportCode} - ${activeAirportName}` : `${activeAirportCode} - ${activeAirportName}`}
-            </Text>
-          </View>
-
-          <View style={styles.briefingPanel}>
-            <View style={styles.briefingHeader}>
-              <View>
-                <Text style={styles.briefingEyebrow}>Crew briefing</Text>
-                <Text style={styles.briefingTitle}>{activeAirportCode} right now</Text>
-              </View>
-              <TouchableOpacity style={styles.briefingRefreshButton} onPress={() => void handleRefresh()}>
-                <Ionicons name="refresh" size={15} color={theme.colors.background} />
-                <Text style={styles.briefingRefreshText}>Sync</Text>
-              </TouchableOpacity>
-            </View>
-            <View style={styles.briefingGrid}>
-              {briefingCards.map((card) => (
-                <TouchableOpacity
-                  key={card.key}
-                  style={[styles.briefingCard, { borderColor: `${card.tone}35` }]}
-                  onPress={card.onPress}
-                >
-                  <View style={styles.briefingCardTopRow}>
-                    <View style={[styles.briefingIconWrap, { backgroundColor: card.tone }]}>
-                      <Ionicons
-                        name={card.icon as keyof typeof Ionicons.glyphMap}
-                        size={15}
-                        color={theme.colors.background}
-                      />
-                    </View>
-                    <Text style={[styles.briefingActionText, { color: card.tone }]}>{card.action}</Text>
-                  </View>
-                  <Text style={styles.briefingCardLabel}>{card.label}</Text>
-                  <Text style={styles.briefingCardTitle} numberOfLines={1}>
-                    {card.title}
-                  </Text>
-                  <Text style={styles.briefingCardDetail} numberOfLines={2}>
-                    {card.detail}
-                  </Text>
-                </TouchableOpacity>
-              ))}
-            </View>
-          </View>
-
-          <View style={styles.statsCard}>
-            <View style={styles.statsHeader}>
-              <Text style={styles.statsTitle}>Live Airport Stats</Text>
-              <Text style={styles.statsMeta}>{updatedLabel}</Text>
-            </View>
-            <View style={styles.statsRow}>
-              {statsCards.map((item, index) => (
-                <View key={item.label} style={styles.statsItem}>
-                  <Text style={styles.statsValue}>{item.value}</Text>
-                  <Text style={styles.statsLabel}>{item.label}</Text>
-                  {index < statsCards.length - 1 ? <View style={styles.statsDivider} /> : null}
-                </View>
-              ))}
-            </View>
-          </View>
-
-          <ScrollView
-            horizontal
-            showsHorizontalScrollIndicator={false}
-            contentContainerStyle={styles.briefRail}
-          >
-            {airportBriefCards.map((item) => (
-              <View key={item.label} style={[styles.briefCard, { borderColor: `${item.tone}30` }]}>
-                <Text style={styles.briefLabel}>{item.label}</Text>
-                <Text style={[styles.briefValue, { color: item.tone }]}>{item.value}</Text>
-                <Text style={styles.briefDetail} numberOfLines={2}>
-                  {item.detail}
-                </Text>
-              </View>
-            ))}
-          </ScrollView>
-        </View>
-
-        <View style={styles.section}>
-          <View style={styles.sectionHeader}>
-            <Text style={styles.sectionTitle}>Priority crew intel</Text>
-            <TouchableOpacity onPress={() => router.push('/alerts')}>
-              <Text style={styles.reportActionText}>Open feed</Text>
-            </TouchableOpacity>
-          </View>
-          {headlineAlerts.length > 0 ? (
-            headlineAlerts.map((alert) => <AlertCard key={alert.id} alert={alert} />)
-          ) : (
-            <View style={styles.emptyCard}>
-              <Text style={styles.emptyTitle}>No urgent crew intel right now</Text>
-              <Text style={styles.emptyBody}>
-                Keep the broader feed active for shuttle issues, hotel problems, safety warnings, and airport surprises.
+          <View style={styles.locationRow}>
+            <View style={[styles.locationPill, { flex: 1 }, effectiveOpsMode === 'DETECTED' && { borderColor: theme.colors.accent, backgroundColor: theme.colors.accent + '15' }]}>
+              <Ionicons name="location-sharp" size={14} color={theme.colors.accent} />
+              <Text style={[styles.locationPillText, effectiveOpsMode === 'DETECTED' && { color: theme.colors.accent, fontWeight: '700' }]} numberOfLines={1}>
+                {effectiveOpsMode === 'DETECTED' ? `Current: ${activeAirportCode} - ${activeAirportName}` : `${activeAirportCode} - ${activeAirportName}`}
               </Text>
             </View>
-          )}
+            <TouchableOpacity style={styles.briefingRefreshButton} onPress={() => void handleRefresh()}>
+              <Ionicons name="refresh" size={14} color={theme.colors.background} />
+              <Text style={styles.briefingRefreshText}>Sync</Text>
+            </TouchableOpacity>
+          </View>
         </View>
 
         <View style={styles.section}>
@@ -726,44 +546,6 @@ export default function HomeScreen() {
           ) : null}
         </View>
 
-        <View style={styles.section}>
-          <Text style={styles.sectionTitle}>Operational pulse</Text>
-          <View style={styles.signalGrid}>
-            {opsSignals.map((signal) => {
-              const accentColor = getUrgencyColor(theme, signal.urgency);
-              const hasDetail = !!signal.detail;
-              const isLongDetail = signal.detail && signal.detail.length > 50;
-              return (
-                <TouchableOpacity
-                  key={signal.id}
-                  style={styles.signalCard}
-                  disabled={!hasDetail}
-                  onPress={() => setSelectedSignal(signal)}
-                  activeOpacity={0.7}
-                >
-                  <View style={{ flex: 1, justifyContent: 'space-between' }}>
-                    <View>
-                      <View style={styles.signalHeader}>
-                        <Text style={styles.signalLabel}>{signal.label}</Text>
-                        <View style={[styles.signalDot, { backgroundColor: accentColor }]} />
-                      </View>
-                      <Text style={[styles.signalValue, { color: accentColor }]} numberOfLines={1}>
-                        {signal.value}
-                      </Text>
-                      <Text style={styles.signalDetail} numberOfLines={2}>
-                        {signal.detail}
-                      </Text>
-                    </View>
-                    {isLongDetail && (
-                      <Text style={styles.moreInfoText}>More info</Text>
-                    )}
-                  </View>
-                </TouchableOpacity>
-              );
-            })}
-          </View>
-        </View>
-
         <WeatherWidget
           icao={snapshot?.icao}
           airportCode={activeAirportCode}
@@ -779,54 +561,6 @@ export default function HomeScreen() {
             {weatherAlerts.map((alert) => (
               <WeatherAlertRow key={alert.id} alert={alert} theme={theme} />
             ))}
-          </View>
-        )}
-
-        {snapshot && (
-          <View style={styles.section}>
-            <View style={styles.statusStrip}>
-              <View style={styles.statusItem}>
-                <Ionicons
-                  name="airplane"
-                  size={18}
-                  color={snapshot.airportStatus.faaDelay ? theme.colors.error : theme.colors.success}
-                />
-                <View>
-                  <Text style={styles.statusLabel}>FAA status</Text>
-                  <Text
-                    style={[
-                      styles.statusValue,
-                      {
-                        color: snapshot.airportStatus.faaDelay
-                          ? theme.colors.error
-                          : theme.colors.success,
-                      },
-                    ]}
-                  >
-                    {snapshot.airportStatus.faaDelay ? 'Delay program' : 'Normal flow'}
-                  </Text>
-                </View>
-              </View>
-              <View style={styles.statusDivider} />
-              <View style={styles.statusItem}>
-                <Ionicons
-                  name="warning-outline"
-                  size={18}
-                  color={headlineAlerts.length > 0 ? theme.colors.error : theme.colors.success}
-                />
-                <View>
-                  <Text style={styles.statusLabel}>Crew reports</Text>
-                  <Text
-                    style={[
-                      styles.statusValue,
-                      { color: headlineAlerts.length > 0 ? theme.colors.error : theme.colors.success },
-                    ]}
-                  >
-                    {headlineAlerts.length > 0 ? `${headlineAlerts.length} active` : 'Quiet'}
-                  </Text>
-                </View>
-              </View>
-            </View>
           </View>
         )}
 
@@ -887,11 +621,34 @@ export default function HomeScreen() {
           })()}
         </View>
 
+        {headlineAlerts.length > 0 && (
+          <View style={styles.section}>
+            <View style={styles.sectionHeader}>
+              <Text style={styles.sectionTitle}>Priority crew intel</Text>
+              <TouchableOpacity onPress={() => router.push('/alerts')}>
+                <Text style={styles.reportActionText}>Open feed</Text>
+              </TouchableOpacity>
+            </View>
+            {headlineAlerts.map((alert) => (
+              <AlertCard key={alert.id} alert={alert} />
+            ))}
+          </View>
+        )}
+
         <View style={styles.section}>
           <View style={styles.sectionHeader}>
             <Text style={styles.sectionTitle}>Departures</Text>
-            <Text style={styles.sectionMeta}>
-              {departures.some((entry) => entry.source === 'live') ? 'Live feed' : 'Fallback feed'}
+            <Text
+              style={[
+                styles.sectionMeta,
+                snapshot?.airportStatus.faaDelay && { color: theme.colors.error, fontWeight: '800' },
+              ]}
+            >
+              {snapshot?.airportStatus.faaDelay
+                ? 'FAA Delay Program'
+                : departures.some((entry) => entry.source === 'live')
+                  ? 'Live feed'
+                  : 'Fallback feed'}
             </Text>
           </View>
           {(showAllDepartures ? departures : departures.slice(0, 5)).map((entry) => (
@@ -961,41 +718,6 @@ export default function HomeScreen() {
         onReport={handleReportTSA}
         airport={activeAirportCode}
       />
-
-      <Modal
-        visible={!!selectedSignal}
-        transparent
-        animationType="fade"
-        onRequestClose={() => setSelectedSignal(null)}
-      >
-        <View style={styles.modalOverlay}>
-          <View style={styles.modalContainer}>
-            <View style={styles.modalHeader}>
-              <View style={{ flex: 1, marginRight: 12 }}>
-                <Text style={styles.modalLabel}>
-                  {selectedSignal?.label}
-                </Text>
-                <Text
-                  style={[
-                    styles.modalValue,
-                    { color: selectedSignal ? getUrgencyColor(theme, selectedSignal.urgency) : theme.colors.text }
-                  ]}
-                >
-                  {selectedSignal?.value}
-                </Text>
-              </View>
-              <TouchableOpacity onPress={() => setSelectedSignal(null)} style={styles.modalCloseBtn}>
-                <Ionicons name="close" size={24} color={theme.colors.text} />
-              </TouchableOpacity>
-            </View>
-            <ScrollView style={styles.modalBodyScroll} showsVerticalScrollIndicator={false}>
-              <Text style={styles.modalDetailText}>
-                {selectedSignal?.detail}
-              </Text>
-            </ScrollView>
-          </View>
-        </View>
-      </Modal>
     </SafeAreaView>
   );
 }
@@ -1021,6 +743,11 @@ const createStyles = (theme: AppTheme) =>
     container: {
       flex: 1,
       backgroundColor: theme.colors.background,
+    },
+    locationRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 8,
     },
     heroCard: {
       marginHorizontal: theme.spacing.md,
