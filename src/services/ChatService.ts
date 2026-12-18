@@ -28,6 +28,10 @@ const getFallbackRoomLabel = (roomId: string) => {
     return 'Listing Host Thread';
   }
 
+  if (roomId.startsWith('dm:')) {
+    return 'Direct Message';
+  }
+
   if (roomId.startsWith('custom:')) {
     return 'Custom Crew Room';
   }
@@ -144,6 +148,46 @@ export const ChatService = {
     }
 
     return sentMessage;
+  },
+
+  getDirectMessageRoomId(userIdA: string, userIdB: string): string {
+    const pair = [userIdA.trim(), userIdB.trim()].sort();
+    return `dm:${pair[0]}:${pair[1]}`;
+  },
+
+  async editMessage(messageId: string, newContent: string, existingAttachmentUrl?: string): Promise<Message> {
+    const user = await CrewAccessService.requireVerifiedCrew();
+    const { data, error } = await supabase
+      .from('messages')
+      .update({
+        content: serializeChatMessageContent({
+          text: newContent.trim(),
+          attachmentUrl: existingAttachmentUrl,
+        }),
+      })
+      .eq('id', messageId)
+      .eq('sender_id', user.id)
+      .select('*, profiles(full_name, role)')
+      .single();
+
+    if (error) {
+      throw error;
+    }
+
+    return toMessage(data as MessageRow, user.id);
+  },
+
+  async deleteMessage(messageId: string): Promise<void> {
+    const user = await CrewAccessService.requireVerifiedCrew();
+    const { error } = await supabase
+      .from('messages')
+      .delete()
+      .eq('id', messageId)
+      .eq('sender_id', user.id);
+
+    if (error) {
+      throw error;
+    }
   },
 
   async getRoomIndex(userId: string, profile: { baseAirport: string; favoriteAirports: string[] }): Promise<ChatRoom[]> {

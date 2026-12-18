@@ -21,6 +21,15 @@ export default function ChatRoomRoute() {
   };
 
   const handleClose = () => {
+    if (params.roomId.startsWith('dm:')) {
+      if (router.canGoBack()) {
+        router.back();
+      } else {
+        router.replace('/map');
+      }
+      return;
+    }
+
     if (params.roomId.startsWith('listing:')) {
       const listingId = params.roomId.split(':')[1];
       router.replace(listingId ? `/listing/${listingId}` : '/marketplace');

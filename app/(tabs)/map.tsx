@@ -37,6 +37,9 @@ import { useResponsiveLayout } from '../../src/hooks/useResponsiveLayout';
 import { runtimeConfig } from '../../src/config/runtime';
 import { OrderAheadService } from '../../src/services/OrderAheadService';
 import { CrewPresenceService, PublicCrewMember } from '../../src/services/CrewPresenceService';
+import { CrewFollowService } from '../../src/services/CrewFollowService';
+import { ChatService } from '../../src/services/ChatService';
+import { ModerationService } from '../../src/services/ModerationService';
 import { getProfileAvatarSource } from '../../src/utils/profilePresentation';
 import {
   AirportGroundTransportItem,
@@ -1439,7 +1442,20 @@ export default function MapScreen() {
   const [selectedLocation, setSelectedLocation] = useState<CrewLocation | null>(null);
   const [publicCrewMembers, setPublicCrewMembers] = useState<PublicCrewMember[]>([]);
   const [selectedPublicCrew, setSelectedPublicCrew] = useState<PublicCrewMember | null>(null);
+  const [followingCrewIds, setFollowingCrewIds] = useState<Set<string>>(new Set());
   const [isTogglingPublicPresence, setIsTogglingPublicPresence] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    void CrewFollowService.init(user?.id).then((ids) => {
+      if (active) {
+        setFollowingCrewIds(new Set(ids));
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [user?.id]);
   const lastPresencePublishRef = useRef<{ lat: number; lng: number; time: number } | null>(null);
   const isPublicOnMap = Boolean(profile.preferences.visibleOnCrewMap);
   const [isUtilityPanelVisible, setIsUtilityPanelVisible] = useState(false);
@@ -3853,7 +3869,9 @@ export default function MapScreen() {
         navigationRouteGeometry={navigationRouteGeometry}
         transitRoutes={activeHubLayout?.transitRoutes || []}
         onTransitRoutePress={handleTransitRoutePress}
-        publicCrewMembers={publicCrewMembers}
+        publicCrewMembers={publicCrewMembers.filter(
+          (member) => !ModerationService.isUserBlockedSync(member.userId)
+        )}
         isPublicOnMap={isPublicOnMap}
         onPublicCrewPress={(member) => {
           setSelectedLocation(null);
@@ -4456,25 +4474,85 @@ export default function MapScreen() {
                       <TouchableOpacity
                         style={[styles.actionPrimaryButton, { backgroundColor: '#D96BE8' }]}
                         onPress={() => {
+                          if (!user?.id) {
+                            RNAlert.alert('Sign In Required', 'Please sign in to send direct messages.');
+                            return;
+                          }
+                          const dmRoomId = ChatService.getDirectMessageRoomId(
+                            user.id,
+                            selectedPublicCrew.userId
+                          );
+                          const targetName = selectedPublicCrew.fullName;
+                          const targetBase = selectedPublicCrew.baseAirport;
                           setSelectedPublicCrew(null);
-                          router.push('/chat');
+                          router.push({
+                            pathname: '/chat/[roomId]',
+                            params: {
+                              roomId: dmRoomId,
+                              name: targetName,
+                              city: targetBase,
+                              memberCount: '2',
+                            },
+                          });
                         }}
                       >
-                        <Ionicons name="chatbubbles" size={15} color="#050505" />
-                        <Text style={[styles.actionPrimaryText, { color: '#050505' }]}>Say Hi</Text>
+                        <Ionicons name="chatbubble-ellipses" size={15} color="#050505" />
+                        <Text style={[styles.actionPrimaryText, { color: '#050505' }]}>Message</Text>
                       </TouchableOpacity>
-                      {!isPublicOnMap ? (
-                        <TouchableOpacity
-                          style={styles.actionSecondaryButton}
-                          disabled={isTogglingPublicPresence}
-                          onPress={() => handleToggleMapPublicSharing()}
-                        >
-                          <Ionicons name="radio" size={14} color="#D96BE8" />
-                          <Text style={[styles.actionSecondaryText, { color: '#D96BE8' }]}>Go Public</Text>
-                        </TouchableOpacity>
-                      ) : null}
+
                       <TouchableOpacity
-                        style={styles.actionSecondaryButton}
+                        style={[
+                          styles.actionSecondaryButton,
+                          followingCrewIds.has(selectedPublicCrew.userId) && {
+                            borderColor: '#D96BE8',
+                            backgroundColor: 'rgba(217, 107, 232, 0.14)',
+                          },
+                        ]}
+                        onPress={() => {
+                          void (async () => {
+                            try {
+                              const nextFollowing = await CrewFollowService.toggleFollow(
+                                selectedPublicCrew.userId,
+                                user?.id
+                              );
+                              setFollowingCrewIds(CrewFollowService.getFollowingIdsSync());
+                              if (nextFollowing) {
+                                RNAlert.alert('Following', `You are now following ${selectedPublicCrew.fullName}.`);
+                              }
+                            } catch (err) {
+                              RNAlert.alert(
+                                'Follow Failed',
+                                err instanceof Error ? err.message : 'Unable to update follow status.'
+                              );
+                            }
+                          })();
+                        }}
+                      >
+                        <Ionicons
+                          name={
+                            followingCrewIds.has(selectedPublicCrew.userId)
+                              ? 'checkmark-circle'
+                              : 'person-add-outline'
+                          }
+                          size={15}
+                          color={
+                            followingCrewIds.has(selectedPublicCrew.userId)
+                              ? '#D96BE8'
+                              : theme.colors.text
+                          }
+                        />
+                        <Text
+                          style={[
+                            styles.actionSecondaryText,
+                            followingCrewIds.has(selectedPublicCrew.userId) && { color: '#D96BE8' },
+                          ]}
+                        >
+                          {followingCrewIds.has(selectedPublicCrew.userId) ? 'Following' : 'Follow'}
+                        </Text>
+                      </TouchableOpacity>
+
+                      <TouchableOpacity
+                        style={styles.actionIconOnlyBtn}
                         onPress={() => {
                           focusMap(
                             {
@@ -4485,8 +4563,46 @@ export default function MapScreen() {
                           );
                         }}
                       >
-                        <Ionicons name="locate-outline" size={15} color={theme.colors.text} />
-                        <Text style={styles.actionSecondaryText}>Focus</Text>
+                        <Ionicons name="locate-outline" size={16} color={theme.colors.text} />
+                      </TouchableOpacity>
+
+                      <TouchableOpacity
+                        style={styles.actionIconOnlyBtn}
+                        onPress={() => {
+                          RNAlert.alert(
+                            `Block ${selectedPublicCrew.fullName}?`,
+                            'You will no longer see their map pin, messages, posts, or comments.',
+                            [
+                              { text: 'Cancel', style: 'cancel' },
+                              {
+                                text: 'Block',
+                                style: 'destructive',
+                                onPress: () => {
+                                  void (async () => {
+                                    try {
+                                      await ModerationService.blockUser(selectedPublicCrew.userId);
+                                      setPublicCrewMembers((prev) =>
+                                        prev.filter((m) => m.userId !== selectedPublicCrew.userId)
+                                      );
+                                      setSelectedPublicCrew(null);
+                                      RNAlert.alert(
+                                        'User Blocked',
+                                        `${selectedPublicCrew.fullName} has been blocked.`
+                                      );
+                                    } catch (err) {
+                                      RNAlert.alert(
+                                        'Block Failed',
+                                        err instanceof Error ? err.message : 'Unable to block user.'
+                                      );
+                                    }
+                                  })();
+                                },
+                              },
+                            ]
+                          );
+                        }}
+                      >
+                        <Ionicons name="ban-outline" size={16} color="#EF4444" />
                       </TouchableOpacity>
                     </>
                   )}

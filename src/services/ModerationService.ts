@@ -3,10 +3,12 @@ import { supabase } from '../lib/supabase';
 
 const BLOCKLIST_STORAGE_KEY = 'yofly_blocked_users';
 const HIDDEN_POSTS_STORAGE_KEY = 'yofly_hidden_posts';
+const HIDDEN_MESSAGES_STORAGE_KEY = 'yofly_hidden_messages';
 
 class ModerationServiceClass {
   private blockedUserIds: Set<string> = new Set();
   private hiddenPostIds: Set<string> = new Set();
+  private hiddenMessageIds: Set<string> = new Set();
 
   /**
    * Initialize and load the blocked user list and hidden posts from cache and DB
@@ -24,6 +26,12 @@ class ModerationServiceClass {
       if (cachedHidden) {
         const hiddenIds: string[] = JSON.parse(cachedHidden);
         this.hiddenPostIds = new Set(hiddenIds);
+      }
+
+      const cachedHiddenMessages = await AsyncStorage.getItem(HIDDEN_MESSAGES_STORAGE_KEY);
+      if (cachedHiddenMessages) {
+        const hiddenMsgIds: string[] = JSON.parse(cachedHiddenMessages);
+        this.hiddenMessageIds = new Set(hiddenMsgIds);
       }
 
       // 2. Fetch fresh list from Supabase if logged in
@@ -221,13 +229,34 @@ class ModerationServiceClass {
   }
 
   /**
+   * Hide/block a single message locally
+   */
+  async hideMessage(messageId: string): Promise<void> {
+    if (!messageId) return;
+    this.hiddenMessageIds.add(messageId);
+    await AsyncStorage.setItem(
+      HIDDEN_MESSAGES_STORAGE_KEY,
+      JSON.stringify(Array.from(this.hiddenMessageIds))
+    );
+  }
+
+  /**
+   * Check if a single message is hidden locally
+   */
+  isMessageHiddenSync(messageId: string): boolean {
+    return this.hiddenMessageIds.has(messageId);
+  }
+
+  /**
    * Clear the local blocklist and hidden posts (on logout)
    */
   async clear() {
     this.blockedUserIds.clear();
     this.hiddenPostIds.clear();
+    this.hiddenMessageIds.clear();
     await AsyncStorage.removeItem(BLOCKLIST_STORAGE_KEY);
     await AsyncStorage.removeItem(HIDDEN_POSTS_STORAGE_KEY);
+    await AsyncStorage.removeItem(HIDDEN_MESSAGES_STORAGE_KEY);
   }
 }
 

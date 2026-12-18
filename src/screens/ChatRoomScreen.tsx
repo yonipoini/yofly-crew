@@ -23,6 +23,7 @@ export const ChatRoomScreen: React.FC<ChatRoomScreenProps> = ({ room, onClose })
   const styles = useMemo(() => createStyles(theme), [theme]);
   const [messages, setMessages] = useState<Message[]>([]);
   const [inputText, setInputText] = useState('');
+  const [editingMessage, setEditingMessage] = useState<Message | null>(null);
   const [attachmentUri, setAttachmentUri] = useState<string | null>(null);
   const [chatError, setChatError] = useState<string | null>(null);
   const [isSendingMessage, setIsSendingMessage] = useState(false);
@@ -33,7 +34,11 @@ export const ChatRoomScreen: React.FC<ChatRoomScreenProps> = ({ room, onClose })
 
     const loadMessages = async () => {
       const data = await ChatService.getMessages(room.id);
-      const filteredData = data.filter(msg => !ModerationService.isUserBlockedSync(msg.senderId));
+      const filteredData = data.filter(
+        (msg) =>
+          !ModerationService.isUserBlockedSync(msg.senderId) &&
+          !ModerationService.isMessageHiddenSync(msg.id)
+      );
       const nextMessages = user?.id
         ? await Promise.all(
             filteredData.map(async (message) => ({
@@ -58,7 +63,10 @@ export const ChatRoomScreen: React.FC<ChatRoomScreenProps> = ({ room, onClose })
         return;
       }
 
-      if (ModerationService.isUserBlockedSync(message.senderId)) {
+      if (
+        ModerationService.isUserBlockedSync(message.senderId) ||
+        ModerationService.isMessageHiddenSync(message.id)
+      ) {
         return;
       }
 
@@ -105,7 +113,53 @@ export const ChatRoomScreen: React.FC<ChatRoomScreenProps> = ({ room, onClose })
 
   const handleMessageLongPress = (message: Message) => {
     if (message.isMe) {
-      // No moderation actions on own messages
+      Alert.alert(
+        'Message Options',
+        'Edit or delete your sent message:',
+        [
+          {
+            text: 'Edit Message',
+            onPress: () => {
+              setEditingMessage(message);
+              setInputText(message.content || '');
+              setAttachmentUri(null);
+            },
+          },
+          {
+            text: 'Delete Message',
+            style: 'destructive',
+            onPress: () => {
+              Alert.alert(
+                'Delete Message',
+                'Delete this message for everyone?',
+                [
+                  { text: 'Cancel', style: 'cancel' },
+                  {
+                    text: 'Delete',
+                    style: 'destructive',
+                    onPress: async () => {
+                      try {
+                        await ChatService.deleteMessage(message.id);
+                        setMessages((current) => current.filter((m) => m.id !== message.id));
+                        if (editingMessage?.id === message.id) {
+                          setEditingMessage(null);
+                          setInputText('');
+                        }
+                      } catch (err) {
+                        Alert.alert(
+                          'Delete Failed',
+                          err instanceof Error ? err.message : 'Unable to delete this message right now.'
+                        );
+                      }
+                    },
+                  },
+                ]
+              );
+            },
+          },
+          { text: 'Cancel', style: 'cancel' },
+        ]
+      );
       return;
     }
 
@@ -113,6 +167,17 @@ export const ChatRoomScreen: React.FC<ChatRoomScreenProps> = ({ room, onClose })
       'Safety Options',
       `Manage options for ${message.senderName}'s message:`,
       [
+        {
+          text: 'Block / Hide This Message',
+          onPress: async () => {
+            try {
+              await ModerationService.hideMessage(message.id);
+              setMessages((current) => current.filter((m) => m.id !== message.id));
+            } catch {
+              Alert.alert('Error', 'Unable to hide this message.');
+            }
+          },
+        },
         {
           text: 'Report Message',
           onPress: () => {
@@ -144,7 +209,6 @@ export const ChatRoomScreen: React.FC<ChatRoomScreenProps> = ({ room, onClose })
                     try {
                       await ModerationService.blockUser(message.senderId);
                       Alert.alert('Blocked', `${message.senderName} has been blocked.`);
-                      // Remove all messages from this blocked user locally
                       setMessages(current => current.filter(m => m.senderId !== message.senderId));
                     } catch (err) {
                       Alert.alert('Error', 'Failed to block user.');
@@ -191,6 +255,32 @@ export const ChatRoomScreen: React.FC<ChatRoomScreenProps> = ({ room, onClose })
 
     const draftText = inputText.trim();
     const draftAttachmentUri = attachmentUri;
+
+    if (editingMessage) {
+      if (!draftText) return;
+      try {
+        setIsSendingMessage(true);
+        setChatError(null);
+        const updated = await ChatService.editMessage(
+          editingMessage.id,
+          draftText,
+          editingMessage.attachmentUrl
+        );
+        setMessages((current) =>
+          current.map((item) =>
+            item.id === updated.id ? { ...item, content: updated.content } : item
+          )
+        );
+        setEditingMessage(null);
+        setInputText('');
+      } catch (error) {
+        const message = error instanceof Error ? error.message : 'Failed to edit message.';
+        setChatError(message);
+      } finally {
+        setIsSendingMessage(false);
+      }
+      return;
+    }
 
     try {
       setIsSendingMessage(true);
@@ -240,7 +330,9 @@ export const ChatRoomScreen: React.FC<ChatRoomScreenProps> = ({ room, onClose })
           <Text style={styles.roomName}>{room.name}</Text>
           <View style={styles.statusRow}>
             <View style={styles.onlineDot} />
-            <Text style={styles.statusText}>{room.memberCount} crew online</Text>
+            <Text style={styles.statusText}>
+              {room.id.startsWith('dm:') ? 'Direct Message · Hold any message for options' : `${room.memberCount} crew online`}
+            </Text>
           </View>
         </View>
         <TouchableOpacity style={styles.infoBtn}>
@@ -273,6 +365,26 @@ export const ChatRoomScreen: React.FC<ChatRoomScreenProps> = ({ room, onClose })
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
         keyboardVerticalOffset={Platform.OS === 'ios' ? 90 : 0}
       >
+        {editingMessage ? (
+          <View style={styles.attachmentPreviewBar}>
+            <Ionicons name="create-outline" size={20} color={theme.colors.primary} />
+            <View style={styles.attachmentPreviewCopy}>
+              <Text style={styles.attachmentPreviewTitle}>Editing sent message</Text>
+              <Text style={styles.attachmentPreviewHint} numberOfLines={1}>
+                {editingMessage.content}
+              </Text>
+            </View>
+            <TouchableOpacity
+              onPress={() => {
+                setEditingMessage(null);
+                setInputText('');
+              }}
+              style={styles.attachmentPreviewClose}
+            >
+              <Ionicons name="close" size={18} color={theme.colors.textMuted} />
+            </TouchableOpacity>
+          </View>
+        ) : null}
         {attachmentUri ? (
           <View style={styles.attachmentPreviewBar}>
             <Image source={{ uri: attachmentUri }} style={styles.attachmentPreviewImage} />
