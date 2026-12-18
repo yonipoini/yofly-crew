@@ -955,15 +955,15 @@ export const CrewMapboxView = React.memo(function CrewMapboxView({
                 <View
                   style={[
                     styles.meMarkerPulseHalo,
-                    isPublicOnMap && { backgroundColor: 'rgba(16, 185, 129, 0.34)' },
+                    isPublicOnMap && { backgroundColor: 'rgba(217, 107, 232, 0.30)' },
                   ]}
                 />
                 <View
                   style={[
                     styles.meAvatarRing,
                     {
-                      backgroundColor: isPublicOnMap ? '#10B981' : '#38BDF8',
-                      shadowColor: isPublicOnMap ? '#10B981' : '#38BDF8',
+                      backgroundColor: isPublicOnMap ? '#D96BE8' : '#38BDF8',
+                      shadowColor: isPublicOnMap ? '#D96BE8' : '#38BDF8',
                     },
                   ]}
                 >
@@ -990,13 +990,13 @@ export const CrewMapboxView = React.memo(function CrewMapboxView({
                   <View
                     style={[
                       styles.meStatusPip,
-                      { backgroundColor: isPublicOnMap ? '#10B981' : '#0F172A' },
+                      { backgroundColor: isPublicOnMap ? '#D96BE8' : '#0F172A' },
                     ]}
                   >
                     <Ionicons
                       name={isPublicOnMap ? 'radio' : 'lock-closed'}
-                      size={8}
-                      color={isPublicOnMap ? '#FFFFFF' : '#94A3B8'}
+                      size={7}
+                      color={isPublicOnMap ? '#FFFFFF' : '#38BDF8'}
                     />
                   </View>
                 </View>
@@ -1004,7 +1004,9 @@ export const CrewMapboxView = React.memo(function CrewMapboxView({
               <View
                 style={[
                   styles.meMarkerLabel,
-                  isPublicOnMap && { borderColor: 'rgba(16, 185, 129, 0.55)' },
+                  isPublicOnMap
+                    ? { borderColor: 'rgba(217, 107, 232, 0.55)' }
+                    : { borderColor: 'rgba(56, 189, 248, 0.45)' },
                 ]}
               >
                 <Text style={styles.meMarkerLabelText} numberOfLines={1}>
@@ -1013,7 +1015,7 @@ export const CrewMapboxView = React.memo(function CrewMapboxView({
                 <Text
                   style={[
                     styles.meMarkerLabelSubtext,
-                    isPublicOnMap && { color: '#10B981' },
+                    isPublicOnMap && { color: '#D96BE8' },
                   ]}
                   numberOfLines={1}
                 >
@@ -1423,61 +1425,61 @@ const createStyles = (theme: AppTheme, isDark: boolean) =>
       elevation: 4,
     },
     mapboxMeMarkerWrap: {
-      width: 124,
+      width: 112,
       alignItems: 'center',
       justifyContent: 'center',
     },
     meAvatarStage: {
-      width: 64,
-      height: 64,
+      width: 50,
+      height: 50,
       alignItems: 'center',
       justifyContent: 'center',
     },
     meMarkerPulseHalo: {
       position: 'absolute',
-      width: 62,
-      height: 62,
-      borderRadius: 31,
+      width: 48,
+      height: 48,
+      borderRadius: 24,
       backgroundColor: 'rgba(56, 189, 248, 0.24)',
     },
     meAvatarRing: {
-      width: 52,
-      height: 52,
-      borderRadius: 26,
-      padding: 3,
+      width: 40,
+      height: 40,
+      borderRadius: 20,
+      padding: 2.5,
       alignItems: 'center',
       justifyContent: 'center',
-      shadowOffset: { width: 0, height: 4 },
+      shadowOffset: { width: 0, height: 3 },
       shadowOpacity: 0.45,
-      shadowRadius: 8,
-      elevation: 8,
+      shadowRadius: 6,
+      elevation: 7,
     },
     meMiniAvatar: {
-      width: 46,
-      height: 46,
-      borderRadius: 23,
+      width: 35,
+      height: 35,
+      borderRadius: 17.5,
       backgroundColor: '#0B1220',
     },
     meAvatarFallback: {
-      width: 46,
-      height: 46,
-      borderRadius: 23,
+      width: 35,
+      height: 35,
+      borderRadius: 17.5,
       backgroundColor: '#1E293B',
       alignItems: 'center',
       justifyContent: 'center',
     },
     meAvatarInitials: {
       color: '#FFFFFF',
-      fontSize: 16,
+      fontSize: 13,
       fontWeight: '900',
     },
     meStatusPip: {
       position: 'absolute',
       right: -2,
       bottom: -2,
-      width: 18,
-      height: 18,
-      borderRadius: 9,
+      width: 15,
+      height: 15,
+      borderRadius: 7.5,
       alignItems: 'center',
       justifyContent: 'center',
       borderWidth: 2,
@@ -1497,88 +1499,88 @@ const createStyles = (theme: AppTheme, isDark: boolean) =>
       elevation: 4,
     },
     publicCrewWrap: {
-      width: 98,
+      width: 88,
       alignItems: 'center',
       justifyContent: 'center',
     },
     publicCrewAvatarRing: {
-      width: 52,
-      height: 52,
-      borderRadius: 26,
-      padding: 3,
-      backgroundColor: '#10B981',
+      width: 40,
+      height: 40,
+      borderRadius: 20,
+      padding: 2.5,
+      backgroundColor: '#D96BE8',
       alignItems: 'center',
       justifyContent: 'center',
-      shadowColor: '#10B981',
-      shadowOffset: { width: 0, height: 4 },
-      shadowOpacity: 0.5,
-      shadowRadius: 8,
-      elevation: 8,
+      shadowColor: '#D96BE8',
+      shadowOffset: { width: 0, height: 3 },
+      shadowOpacity: 0.45,
+      shadowRadius: 6,
+      elevation: 7,
     },
     publicCrewAvatarImg: {
-      width: 46,
-      height: 46,
-      borderRadius: 23,
+      width: 35,
+      height: 35,
+      borderRadius: 17.5,
       backgroundColor: '#111827',
     },
     publicCrewAvatarFallback: {
-      width: 46,
-      height: 46,
-      borderRadius: 23,
+      width: 35,
+      height: 35,
+      borderRadius: 17.5,
       backgroundColor: '#1E1B4B',
       alignItems: 'center',
       justifyContent: 'center',
     },
     publicCrewAvatarInitials: {
       color: '#FFFFFF',
-      fontSize: 16,
+      fontSize: 13,
       fontWeight: '900',
     },
     publicCrewOnlinePip: {
       position: 'absolute',
       right: -1,
       bottom: -1,
-      width: 14,
-      height: 14,
-      borderRadius: 7,
-      backgroundColor: '#10B981',
-      borderWidth: 2.5,
+      width: 12,
+      height: 12,
+      borderRadius: 6,
+      backgroundColor: '#D96BE8',
+      borderWidth: 2,
       borderColor: '#06070B',
     },
     publicCrewTag: {
-      marginTop: 3,
-      paddingHorizontal: 9,
-      paddingVertical: 2.5,
+      marginTop: 2,
+      paddingHorizontal: 7,
+      paddingVertical: 2,
       borderRadius: 999,
       backgroundColor: 'rgba(6, 10, 18, 0.9)',
       borderWidth: 1,
-      borderColor: 'rgba(16, 185, 129, 0.5)',
+      borderColor: 'rgba(217, 107, 232, 0.55)',
     },
     publicCrewTagName: {
       color: '#FFFFFF',
-      fontSize: 11,
+      fontSize: 10,
       fontWeight: '800',
     },
     meMarkerLabel: {
       marginTop: -2,
       backgroundColor: 'rgba(10, 18, 28, 0.92)',
-      paddingHorizontal: 9,
-      paddingVertical: 3,
-      borderRadius: 10,
+      paddingHorizontal: 7,
+      paddingVertical: 2,
+      borderRadius: 9,
       borderWidth: 1,
       borderColor: 'rgba(255, 255, 255, 0.18)',
       alignItems: 'center',
       justifyContent: 'center',
-      minWidth: 52,
+      minWidth: 48,
     },
     meMarkerLabelText: {
       color: '#FFFFFF',
-      fontSize: 11,
+      fontSize: 10,
       fontWeight: '800',
     },
     meMarkerLabelSubtext: {
       color: '#38BDF8',
-      fontSize: 9,
+      fontSize: 8.5,
       fontWeight: '700',
       marginTop: 0.5,
     },

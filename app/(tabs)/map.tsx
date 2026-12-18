@@ -4341,7 +4341,7 @@ export default function MapScreen() {
               selectedPublicCrew.userId === 'me' ||
               Boolean(user?.id && selectedPublicCrew.userId === user.id);
             const isCardPublic = isSelfCard ? isPublicOnMap : true;
-            const accentHex = isCardPublic ? '#10B981' : '#38BDF8';
+            const accentHex = isCardPublic ? '#D96BE8' : '#38BDF8';
             const cardAvatarSource = getProfileAvatarSource({
               fullName: selectedPublicCrew.fullName,
               avatarUri: selectedPublicCrew.avatarUri,
@@ -4425,7 +4425,7 @@ export default function MapScreen() {
                       <TouchableOpacity
                         style={[
                           styles.actionPrimaryButton,
-                          { backgroundColor: isPublicOnMap ? '#334155' : '#10B981' },
+                          { backgroundColor: isPublicOnMap ? '#38BDF8' : '#D96BE8' },
                         ]}
                         disabled={isTogglingPublicPresence}
                         onPress={() => handleToggleMapPublicSharing()}
@@ -4433,9 +4433,9 @@ export default function MapScreen() {
                         <Ionicons
                           name={isPublicOnMap ? 'lock-closed-outline' : 'radio'}
                           size={15}
-                          color="#FFFFFF"
+                          color="#050505"
                         />
-                        <Text style={styles.actionPrimaryText}>
+                        <Text style={[styles.actionPrimaryText, { color: '#050505' }]}>
                           {isPublicOnMap ? 'Switch to Private' : 'Enable Public Sharing'}
                         </Text>
                       </TouchableOpacity>
@@ -4454,14 +4454,14 @@ export default function MapScreen() {
                   ) : (
                     <>
                       <TouchableOpacity
-                        style={[styles.actionPrimaryButton, { backgroundColor: '#10B981' }]}
+                        style={[styles.actionPrimaryButton, { backgroundColor: '#D96BE8' }]}
                         onPress={() => {
                           setSelectedPublicCrew(null);
                           router.push('/chat');
                         }}
                       >
-                        <Ionicons name="chatbubbles" size={15} color="#FFFFFF" />
-                        <Text style={styles.actionPrimaryText}>Say Hi</Text>
+                        <Ionicons name="chatbubbles" size={15} color="#050505" />
+                        <Text style={[styles.actionPrimaryText, { color: '#050505' }]}>Say Hi</Text>
                       </TouchableOpacity>
                       {!isPublicOnMap ? (
                         <TouchableOpacity
@@ -4469,8 +4469,8 @@ export default function MapScreen() {
                           disabled={isTogglingPublicPresence}
                           onPress={() => handleToggleMapPublicSharing()}
                         >
-                          <Ionicons name="radio" size={14} color="#10B981" />
-                          <Text style={[styles.actionSecondaryText, { color: '#10B981' }]}>Go Public</Text>
+                          <Ionicons name="radio" size={14} color="#D96BE8" />
+                          <Text style={[styles.actionSecondaryText, { color: '#D96BE8' }]}>Go Public</Text>
                         </TouchableOpacity>
                       ) : null}
                       <TouchableOpacity
@@ -8436,8 +8436,8 @@ const createStyles = (theme: AppTheme, isDark: boolean) =>
       elevation: 4,
     },
     crewPrivacyPillPublic: {
-      backgroundColor: '#10B981',
-      borderColor: '#34D399',
+      backgroundColor: '#D96BE8',
+      borderColor: '#E89AF2',
     },
     crewPrivacyPillText: {
       color: theme.colors.text,
