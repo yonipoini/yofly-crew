@@ -162,6 +162,67 @@ export const CrewPresenceService = {
     return mapped.filter((item): item is PublicCrewMember => Boolean(item));
   },
 
+  async searchCrewDirectory(
+    query: string,
+    excludeUserId?: string
+  ): Promise<PublicCrewMember[]> {
+    const trimmed = query.trim();
+    let req = supabase
+      .from('profiles')
+      .select('id, full_name, role, airline, base_airport, avatar_url, updated_at')
+      .order('updated_at', { ascending: false })
+      .limit(25);
+
+    if (trimmed.length > 0) {
+      const safe = trimmed.replace(/[%_,()]/g, ' ').trim();
+      if (safe) {
+        req = req.or(
+          `full_name.ilike.%${safe}%,airline.ilike.%${safe}%,base_airport.ilike.%${safe}%`
+        );
+      }
+    }
+
+    const { data, error } = await req;
+    if (error || !Array.isArray(data)) {
+      if (error) {
+        console.warn('[CrewPresenceService] Crew directory search failed:', error.message);
+      }
+      return [];
+    }
+
+    const filtered = (data as Array<{
+      id: string;
+      full_name?: string | null;
+      role?: string | null;
+      airline?: string | null;
+      base_airport?: string | null;
+      avatar_url?: string | null;
+      updated_at?: string | null;
+    }>).filter((row) => row.id && (!excludeUserId || row.id !== excludeUserId));
+
+    return Promise.all(
+      filtered.map(async (row) => {
+        let avatarUri: string | undefined;
+        if (row.avatar_url) {
+          avatarUri = /^https?:\/\//i.test(row.avatar_url)
+            ? row.avatar_url
+            : await ProfileMediaService.resolveAvatarUrl(row.avatar_url);
+        }
+        return {
+          userId: row.id,
+          fullName: (row.full_name || '').trim() || 'Crew Member',
+          roleLabel: mapRoleLabel(row.role),
+          airline: (row.airline || '').trim() || 'YoFly Crew',
+          baseAirport: (row.base_airport || '').trim().toUpperCase() || 'HUB',
+          avatarUri,
+          latitude: 0,
+          longitude: 0,
+          updatedAt: row.updated_at || new Date().toISOString(),
+        };
+      })
+    );
+  },
+
   subscribeToPresence(onChange: () => void): () => void {
     const channel = supabase
       .channel(`crew_map_presence_live_${Date.now()}`)

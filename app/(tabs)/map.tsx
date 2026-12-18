@@ -1443,7 +1443,64 @@ export default function MapScreen() {
   const [publicCrewMembers, setPublicCrewMembers] = useState<PublicCrewMember[]>([]);
   const [selectedPublicCrew, setSelectedPublicCrew] = useState<PublicCrewMember | null>(null);
   const [followingCrewIds, setFollowingCrewIds] = useState<Set<string>>(new Set());
+  const [mapSearchMode, setMapSearchMode] = useState<'PLACES' | 'CREW'>('PLACES');
+  const [crewSearchQuery, setCrewSearchQuery] = useState('');
+  const [crewSearchResults, setCrewSearchResults] = useState<PublicCrewMember[]>([]);
+  const [isSearchingCrew, setIsSearchingCrew] = useState(false);
+  const [isCrewSearchOpen, setIsCrewSearchOpen] = useState(false);
   const [isTogglingPublicPresence, setIsTogglingPublicPresence] = useState(false);
+
+  useEffect(() => {
+    if (mapSearchMode !== 'CREW' || (!isCrewSearchOpen && !crewSearchQuery.trim())) {
+      return;
+    }
+
+    let active = true;
+    const timer = setTimeout(() => {
+      setIsSearchingCrew(true);
+      void CrewPresenceService.searchCrewDirectory(crewSearchQuery, user?.id)
+        .then((directoryResults) => {
+          if (!active) return;
+          const publicById = new Map(
+            publicCrewMembers
+              .filter((m) => !ModerationService.isUserBlockedSync(m.userId))
+              .map((m) => [m.userId, m])
+          );
+          const mergedMap = new Map<string, PublicCrewMember>();
+
+          // Put matching public crew on the map first
+          const q = crewSearchQuery.trim().toLowerCase();
+          publicById.forEach((member, id) => {
+            if (
+              !q ||
+              member.fullName.toLowerCase().includes(q) ||
+              member.airline.toLowerCase().includes(q) ||
+              member.baseAirport.toLowerCase().includes(q)
+            ) {
+              mergedMap.set(id, member);
+            }
+          });
+
+          directoryResults
+            .filter((member) => !ModerationService.isUserBlockedSync(member.userId))
+            .forEach((member) => {
+              if (!mergedMap.has(member.userId)) {
+                mergedMap.set(member.userId, member);
+              }
+            });
+
+          setCrewSearchResults(Array.from(mergedMap.values()));
+        })
+        .finally(() => {
+          if (active) setIsSearchingCrew(false);
+        });
+    }, 220);
+
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [crewSearchQuery, isCrewSearchOpen, mapSearchMode, publicCrewMembers, user?.id]);
 
   useEffect(() => {
     let active = true;
@@ -4358,7 +4415,10 @@ export default function MapScreen() {
             const isSelfCard =
               selectedPublicCrew.userId === 'me' ||
               Boolean(user?.id && selectedPublicCrew.userId === user.id);
-            const isCardPublic = isSelfCard ? isPublicOnMap : true;
+            const hasLivePin =
+              isSelfCard ||
+              (selectedPublicCrew.latitude !== 0 || selectedPublicCrew.longitude !== 0);
+            const isCardPublic = isSelfCard ? isPublicOnMap : hasLivePin;
             const accentHex = isCardPublic ? '#D96BE8' : '#38BDF8';
             const cardAvatarSource = getProfileAvatarSource({
               fullName: selectedPublicCrew.fullName,
@@ -4369,7 +4429,7 @@ export default function MapScreen() {
               Math.round((Date.now() - new Date(selectedPublicCrew.updatedAt).getTime()) / 60000)
             );
             const activeLabel = minsAgo < 2 ? 'Active just now' : `Active ${minsAgo}m ago`;
-            const crewDist = !isSelfCard && userLocation
+            const crewDist = !isSelfCard && hasLivePin && userLocation
               ? (() => {
                   const miles = getDistanceMiles(userLocation, {
                     latitude: selectedPublicCrew.latitude,
@@ -4551,20 +4611,22 @@ export default function MapScreen() {
                         </Text>
                       </TouchableOpacity>
 
-                      <TouchableOpacity
-                        style={styles.actionIconOnlyBtn}
-                        onPress={() => {
-                          focusMap(
-                            {
-                              latitude: selectedPublicCrew.latitude,
-                              longitude: selectedPublicCrew.longitude,
-                            },
-                            DETAIL_DELTA
-                          );
-                        }}
-                      >
-                        <Ionicons name="locate-outline" size={16} color={theme.colors.text} />
-                      </TouchableOpacity>
+                      {hasLivePin ? (
+                        <TouchableOpacity
+                          style={styles.actionIconOnlyBtn}
+                          onPress={() => {
+                            focusMap(
+                              {
+                                latitude: selectedPublicCrew.latitude,
+                                longitude: selectedPublicCrew.longitude,
+                              },
+                              DETAIL_DELTA
+                            );
+                          }}
+                        >
+                          <Ionicons name="locate-outline" size={16} color={theme.colors.text} />
+                        </TouchableOpacity>
+                      ) : null}
 
                       <TouchableOpacity
                         style={styles.actionIconOnlyBtn}
@@ -4821,10 +4883,10 @@ export default function MapScreen() {
             );
           })() : null}
 
-          {/* Row 3: Search Dining & Report Intel Bar — ALWAYS VISIBLE even when a card is open! */}
+          {/* Row 3: Dual Search (Places vs Crew Users) & Report Intel Bar — ALWAYS VISIBLE! */}
           {(displayMode !== 'AIRPORT' || isMapboxActive) && (
             <View style={styles.bottomSearchBarWrap} pointerEvents="box-none">
-              {directorySearchQuery.trim().length > 0 && (
+              {mapSearchMode === 'PLACES' && directorySearchQuery.trim().length > 0 && (
                 <View style={styles.floatingSearchResultsContainer}>
                   <ScrollView style={{ maxHeight: 200 }} keyboardShouldPersistTaps="handled">
                     {displayedLocations.slice(0, 10).map((loc) => (
@@ -4854,28 +4916,149 @@ export default function MapScreen() {
                 </View>
               )}
 
+              {mapSearchMode === 'CREW' && (isCrewSearchOpen || crewSearchQuery.trim().length > 0) && (
+                <View style={styles.floatingSearchResultsContainer}>
+                  <ScrollView style={{ maxHeight: 220 }} keyboardShouldPersistTaps="handled">
+                    {isSearchingCrew && crewSearchResults.length === 0 ? (
+                      <View style={{ padding: 14, alignItems: 'center' }}>
+                        <ActivityIndicator size="small" color="#D96BE8" />
+                      </View>
+                    ) : crewSearchResults.length > 0 ? (
+                      crewSearchResults.map((member) => {
+                        const isLiveOnMap = member.latitude !== 0 || member.longitude !== 0;
+                        const avatarSrc = getProfileAvatarSource({
+                          fullName: member.fullName,
+                          avatarUri: member.avatarUri,
+                        });
+                        const initials = (member.fullName || 'YC')
+                          .trim()
+                          .split(/\s+/)
+                          .filter(Boolean)
+                          .slice(0, 2)
+                          .map((w) => w[0]?.toUpperCase() || '')
+                          .join('') || 'YC';
+                        return (
+                          <TouchableOpacity
+                            key={member.userId}
+                            style={styles.searchResultItem}
+                            activeOpacity={0.75}
+                            onPress={() => {
+                              Keyboard.dismiss();
+                              setIsCrewSearchOpen(false);
+                              setSelectedLocation(null);
+                              setSelectedPublicCrew(member);
+                              if (isLiveOnMap) {
+                                focusMap(
+                                  { latitude: member.latitude, longitude: member.longitude },
+                                  DETAIL_DELTA
+                                );
+                              }
+                            }}
+                          >
+                            {avatarSrc ? (
+                              <Image source={avatarSrc} style={styles.crewSearchAvatar} />
+                            ) : (
+                              <View style={styles.crewSearchAvatarFallback}>
+                                <Text style={styles.crewSearchAvatarInitials}>{initials}</Text>
+                              </View>
+                            )}
+                            <View style={styles.searchResultTextContainer}>
+                              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                                <Text style={styles.searchResultTitle} numberOfLines={1}>
+                                  {member.fullName}
+                                </Text>
+                                {isLiveOnMap ? (
+                                  <View style={styles.crewSearchPublicBadge}>
+                                    <Text style={styles.crewSearchPublicBadgeText}>Public</Text>
+                                  </View>
+                                ) : null}
+                              </View>
+                              <Text style={styles.searchResultSubtitle} numberOfLines={1}>
+                                {member.roleLabel} · {member.airline} · {member.baseAirport} Base
+                              </Text>
+                            </View>
+                          </TouchableOpacity>
+                        );
+                      })
+                    ) : (
+                      <Text style={styles.noResultsText}>
+                        No crew members found{crewSearchQuery.trim() ? ` for "${crewSearchQuery.trim()}"` : ''}
+                      </Text>
+                    )}
+                  </ScrollView>
+                </View>
+              )}
+
               <View style={styles.floatingSearchInputBox}>
                 {Platform.OS === 'ios' ? (
                   <BlurView intensity={65} tint={isDark ? 'dark' : 'light'} style={StyleSheet.absoluteFill} />
                 ) : null}
-                <Ionicons name="search" size={17} color={theme.colors.accent} />
+                <TouchableOpacity
+                  style={[
+                    styles.searchModeTogglePill,
+                    mapSearchMode === 'CREW' && styles.searchModeTogglePillCrew,
+                  ]}
+                  activeOpacity={0.8}
+                  onPress={() => {
+                    const nextMode = mapSearchMode === 'PLACES' ? 'CREW' : 'PLACES';
+                    setMapSearchMode(nextMode);
+                    if (nextMode === 'CREW') {
+                      setIsCrewSearchOpen(true);
+                    } else {
+                      setIsCrewSearchOpen(false);
+                    }
+                  }}
+                >
+                  <Ionicons
+                    name={mapSearchMode === 'CREW' ? 'people' : 'storefront-outline'}
+                    size={13}
+                    color={mapSearchMode === 'CREW' ? '#050505' : theme.colors.accent}
+                  />
+                  <Text
+                    style={[
+                      styles.searchModeToggleText,
+                      mapSearchMode === 'CREW' && styles.searchModeToggleTextCrew,
+                    ]}
+                  >
+                    {mapSearchMode === 'CREW' ? 'Crew' : 'Places'}
+                  </Text>
+                </TouchableOpacity>
                 <TextInput
-                  value={searchInputVal}
-                  onChangeText={setSearchInputVal}
-                  placeholder="Search dining, gates, shops..."
+                  value={mapSearchMode === 'CREW' ? crewSearchQuery : searchInputVal}
+                  onChangeText={mapSearchMode === 'CREW' ? setCrewSearchQuery : setSearchInputVal}
+                  onFocus={() => {
+                    if (mapSearchMode === 'CREW') {
+                      setIsCrewSearchOpen(true);
+                    }
+                  }}
+                  placeholder={
+                    mapSearchMode === 'CREW'
+                      ? 'Search crew name, airline...'
+                      : 'Search food, gates, shops...'
+                  }
                   placeholderTextColor={theme.colors.textMuted}
                   autoCapitalize="none"
                   autoCorrect={false}
                   style={styles.floatingSearchInput}
                 />
-                {isSearchingGoogle ? (
-                  <ActivityIndicator size="small" color={theme.colors.accent} style={{ marginRight: 8 }} />
-                ) : searchInputVal ? (
+                {(mapSearchMode === 'CREW' ? isSearchingCrew : isSearchingGoogle) ? (
+                  <ActivityIndicator
+                    size="small"
+                    color={mapSearchMode === 'CREW' ? '#D96BE8' : theme.colors.accent}
+                    style={{ marginRight: 8 }}
+                  />
+                ) : (mapSearchMode === 'CREW' ? (crewSearchQuery || isCrewSearchOpen) : searchInputVal) ? (
                   <TouchableOpacity
                     style={styles.floatingSearchClear}
                     onPress={() => {
-                      setSearchInputVal('');
-                      setDirectorySearchQuery('');
+                      if (mapSearchMode === 'CREW') {
+                        setCrewSearchQuery('');
+                        setIsCrewSearchOpen(false);
+                        Keyboard.dismiss();
+                      } else {
+                        setSearchInputVal('');
+                        setDirectorySearchQuery('');
+                      }
                     }}
                   >
                     <Ionicons name="close" size={14} color={theme.colors.textMuted} />
@@ -8653,6 +8836,62 @@ const createStyles = (theme: AppTheme, isDark: boolean) =>
       alignItems: 'center',
       gap: 10,
       position: 'relative',
+    },
+    searchModeTogglePill: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 4,
+      paddingHorizontal: 8,
+      paddingVertical: 5,
+      borderRadius: 12,
+      backgroundColor: isDark ? 'rgba(114, 221, 225, 0.14)' : 'rgba(47, 175, 192, 0.14)',
+      borderWidth: 1,
+      borderColor: isDark ? 'rgba(114, 221, 225, 0.35)' : 'rgba(47, 175, 192, 0.35)',
+    },
+    searchModeTogglePillCrew: {
+      backgroundColor: '#D96BE8',
+      borderColor: '#E89AF2',
+    },
+    searchModeToggleText: {
+      color: theme.colors.accent,
+      fontSize: 11,
+      fontWeight: '800',
+    },
+    searchModeToggleTextCrew: {
+      color: '#050505',
+      fontWeight: '900',
+    },
+    crewSearchAvatar: {
+      width: 30,
+      height: 30,
+      borderRadius: 15,
+      backgroundColor: '#111827',
+    },
+    crewSearchAvatarFallback: {
+      width: 30,
+      height: 30,
+      borderRadius: 15,
+      backgroundColor: '#1E1B4B',
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    crewSearchAvatarInitials: {
+      color: '#FFFFFF',
+      fontSize: 11,
+      fontWeight: '900',
+    },
+    crewSearchPublicBadge: {
+      paddingHorizontal: 6,
+      paddingVertical: 1.5,
+      borderRadius: 999,
+      backgroundColor: 'rgba(217, 107, 232, 0.18)',
+      borderWidth: 1,
+      borderColor: 'rgba(217, 107, 232, 0.45)',
+    },
+    crewSearchPublicBadgeText: {
+      color: '#D96BE8',
+      fontSize: 9.5,
+      fontWeight: '800',
     },
     floatingTsaPill: {
       position: 'absolute',
