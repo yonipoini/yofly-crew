@@ -9,6 +9,7 @@
     "web": "expo start --web",
     "backend:verify": "bash scripts/verify-live-ops.sh",
     "cost:guard": "node scripts/check-cost-guards.js",
+    "ota:check": "node scripts/check-ota-parity.js",
     "production:audit": "npm run cost:guard && npx tsc --noEmit"
   },
   "dependencies": {
