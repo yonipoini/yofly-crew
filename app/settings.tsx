@@ -106,20 +106,24 @@ export default function SettingsScreen() {
   const [hasLocalEdits, setHasLocalEdits] = useState(false);
   const [baseAirportDebug, setBaseAirportDebug] = useState('');
   const [confirmedBaseAirportCode, setConfirmedBaseAirportCode] = useState('');
-  const [isProMember, setIsProMember] = useState(false);
+  const [isProMember, setIsProMember] = useState(() => SubscriptionService.getCachedProStatus().isPro);
 
   useFocusEffect(
     useCallback(() => {
       let active = true;
-      void SubscriptionService.checkProStatus().then((pro) => {
+      const unsubscribe = SubscriptionService.subscribe((next) => {
+        if (active) setIsProMember(next.isPro);
+      });
+      void SubscriptionService.checkProStatus(user?.id).then((pro) => {
         if (active) {
           setIsProMember(pro);
         }
       });
       return () => {
         active = false;
+        unsubscribe();
       };
-    }, [])
+    }, [user?.id])
   );
   const styles = useMemo(() => createStyles(theme), [theme]);
   const webButtonStyle = useMemo(
@@ -769,7 +773,7 @@ export default function SettingsScreen() {
             </View>
           </View>
           <Text style={styles.fieldHint}>
-            Unlock Live Flight Alerts, Emergency Beacon SOS, Unlimited Voice Translator & Dictation, and Unlimited Marketplace Listings.
+            Unlock Emergency Beacon SOS safety dispatch, Unlimited Marketplace & Crashpad Posting, and your YoFly Crew Pro Elite badge.
           </Text>
           <TouchableOpacity
             style={[styles.secondaryActionButton, { marginTop: 12, backgroundColor: theme.colors.primary }]}
@@ -999,8 +1003,21 @@ export default function SettingsScreen() {
               </Text>
             </View>
             <Switch
-              value={draft.sosEnabled}
-              onValueChange={(value) => updateField('sosEnabled', value)}
+              value={isProMember ? draft.sosEnabled : false}
+              onValueChange={(value) => {
+                if (value && !isProMember) {
+                  Alert.alert(
+                    'YoFly Pro Feature',
+                    'Emergency Beacon SOS is a YoFly Pro feature. Start your 14-day free trial to arm Beacon SOS.',
+                    [
+                      { text: 'Not Now', style: 'cancel' },
+                      { text: 'Unlock Pro', onPress: () => router.push('/subscription') },
+                    ]
+                  );
+                  return;
+                }
+                updateField('sosEnabled', value);
+              }}
               trackColor={{ false: theme.colors.border, true: theme.colors.error }}
               thumbColor={theme.colors.text}
             />

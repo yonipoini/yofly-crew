@@ -11,13 +11,31 @@ import {
   purchaseErrorListener,
   isEligibleForIntroOfferIOS,
   type ProductSubscription,
+  type ProductSubscriptionAndroid,
   type ProductSubscriptionIOS,
   type Purchase,
+  type SubscriptionOffer,
 } from 'expo-iap';
+import { supabase } from '../lib/supabase';
+
+export type ProPlanTier = 'FREE' | 'LIFETIME' | 'MONTHLY' | 'ANNUAL';
+
+export interface ProStatusInfo {
+  isPro: boolean;
+  plan: ProPlanTier;
+  isLifetime: boolean;
+}
 
 export const IAP_PRODUCT_IDS = {
-  MONTHLY: 'com.yoflycrew.app.pro',
-  ANNUAL: 'com.yoflycrew.app.pro.annual',
+  // Apple App Store Connect product IDs (unchanged)
+  IOS_MONTHLY: 'com.yoflycrew.app.pro',
+  IOS_ANNUAL: 'com.yoflycrew.app.pro.annual',
+  // Google Play Console subscription product IDs (Play disallows dots in new subscription IDs)
+  ANDROID_MONTHLY: 'yofly_pro_monthly',
+  ANDROID_ANNUAL: 'yofly_pro_annual',
+  // Active platform shortcuts
+  MONTHLY: Platform.OS === 'android' ? 'yofly_pro_monthly' : 'com.yoflycrew.app.pro',
+  ANNUAL: Platform.OS === 'android' ? 'yofly_pro_annual' : 'com.yoflycrew.app.pro.annual',
   ENTITLEMENT_ID: 'pro_access',
 };
 
@@ -32,6 +50,7 @@ export interface PlanPricingInfo {
   hasFreeTrial: boolean;
   trialTitle: string;
   trialDurationPhrase: string;
+  androidOfferToken?: string | null;
 }
 
 export interface PlanDetailsMap {
@@ -40,7 +59,7 @@ export interface PlanDetailsMap {
   savePercent: number;
 }
 
-// Safe defaults: NEVER advertise a free trial unless StoreKit confirms an active free intro offer.
+// Safe defaults: NEVER advertise a free trial unless StoreKit / Google Play confirms an active free intro offer.
 export const DEFAULT_PLAN_DETAILS: PlanDetailsMap = {
   monthly: {
     loaded: false,
@@ -89,24 +108,106 @@ function formatTrialPeriod(
   const unit = (periodUnitRaw || '').toUpperCase();
   if (!units || units <= 0) return null;
 
-  if (unit === 'WEEK') {
+  if (unit === 'WEEK' || unit === 'W') {
     const totalDays = units * 7;
     return { title: `${totalDays}-Day`, phrase: `${totalDays}-day` };
   }
-  if (unit === 'DAY') {
+  if (unit === 'DAY' || unit === 'D') {
     return { title: `${units}-Day`, phrase: `${units}-day` };
   }
-  if (unit === 'MONTH') {
+  if (unit === 'MONTH' || unit === 'M') {
     return { title: `${units}-Month`, phrase: `${units}-month` };
   }
-  if (unit === 'YEAR') {
+  if (unit === 'YEAR' || unit === 'Y') {
     return { title: `${units}-Year`, phrase: `${units}-year` };
   }
   return null;
 }
 
+function parseIso8601BillingPeriod(iso?: string | null): { title: string; phrase: string } | null {
+  if (!iso) return null;
+  const match = /^P(\d+)([DWMY])$/i.exec(iso.trim());
+  if (!match) return null;
+  return formatTrialPeriod(match[2], Number(match[1]));
+}
+
 function isIOSProduct(product: ProductSubscription): product is ProductSubscriptionIOS {
   return product.platform === 'ios';
+}
+
+function isAndroidProduct(product: ProductSubscription): product is ProductSubscriptionAndroid {
+  return product.platform === 'android';
+}
+
+function selectBestAndroidOffer(product: ProductSubscriptionAndroid): {
+  offer?: SubscriptionOffer;
+  hasFreeTrial: boolean;
+  trialTitle: string;
+  trialDurationPhrase: string;
+  basePrice?: number;
+  baseDisplayPrice?: string;
+  baseCurrency?: string;
+} {
+  const offers = Array.isArray(product.subscriptionOffers) ? product.subscriptionOffers : [];
+  if (offers.length === 0) {
+    return { hasFreeTrial: false, trialTitle: '', trialDurationPhrase: '' };
+  }
+
+  // Prefer an offer that includes a free trial phase (price === 0 / free-trial paymentMode)
+  let trialOffer: SubscriptionOffer | undefined;
+  let trialPeriod: { title: string; phrase: string } | null = null;
+
+  for (const offer of offers) {
+    const mode = String(offer.paymentMode || '').toLowerCase();
+    const phases = (offer.pricingPhasesAndroid as any)?.pricingPhaseList as Array<any> | undefined;
+    const freePhase = Array.isArray(phases)
+      ? phases.find((phase) => Number(phase?.priceAmountMicros ?? -1) === 0)
+      : undefined;
+
+    if (freePhase) {
+      const parsed =
+        parseIso8601BillingPeriod(freePhase.billingPeriod) ||
+        (offer.period ? formatTrialPeriod(offer.period.unit, Number(offer.period.value || 0) * Number(offer.periodCount || 1)) : null);
+      if (parsed) {
+        trialOffer = offer;
+        trialPeriod = parsed;
+        break;
+      }
+    } else if (mode === 'free-trial' || mode === 'freetrial' || mode === 'free_trial') {
+      const parsed = offer.period
+        ? formatTrialPeriod(offer.period.unit, Number(offer.period.value || 0) * Number(offer.periodCount || 1))
+        : null;
+      if (parsed) {
+        trialOffer = offer;
+        trialPeriod = parsed;
+        break;
+      }
+    }
+  }
+
+  const chosen = trialOffer || offers[0];
+  const phases = (chosen.pricingPhasesAndroid as any)?.pricingPhaseList as Array<any> | undefined;
+  const paidPhase = Array.isArray(phases)
+    ? [...phases].reverse().find((phase) => Number(phase?.priceAmountMicros ?? 0) > 0)
+    : undefined;
+
+  const basePrice = paidPhase?.priceAmountMicros
+    ? Number(paidPhase.priceAmountMicros) / 1_000_000
+    : chosen.price > 0
+      ? chosen.price
+      : undefined;
+  const baseDisplayPrice = paidPhase?.formattedPrice || (chosen.price > 0 ? chosen.displayPrice : undefined);
+  const baseCurrency = paidPhase?.priceCurrencyCode || chosen.currency || product.currency;
+
+  return {
+    offer: chosen,
+    hasFreeTrial: Boolean(trialOffer && trialPeriod),
+    trialTitle: trialPeriod?.title || '',
+    trialDurationPhrase: trialPeriod?.phrase || '',
+    basePrice,
+    baseDisplayPrice,
+    baseCurrency: baseCurrency || undefined,
+  };
 }
 
 function buildPlanPricing(
@@ -119,17 +220,30 @@ function buildPlanPricing(
     return { ...fallback, loaded: true, available: false, hasFreeTrial: false };
   }
 
-  const numericPrice = typeof product.price === 'number' && product.price > 0 ? product.price : fallback.price;
-  const displayPrice = product.displayPrice || formatCurrencyAmount(numericPrice, product.currency);
-  const pricePerMonthString = isAnnual
-    ? formatCurrencyAmount(numericPrice / 12, product.currency)
-    : displayPrice;
-
+  let numericPrice = typeof product.price === 'number' && product.price > 0 ? product.price : fallback.price;
+  let displayPrice = product.displayPrice || formatCurrencyAmount(numericPrice, product.currency);
+  let currency = product.currency;
   let hasFreeTrial = false;
   let trialTitle = '';
   let trialDurationPhrase = '';
+  let androidOfferToken: string | null = null;
 
-  if (isIOSProduct(product) && isEligibleForIntro) {
+  if (isAndroidProduct(product)) {
+    const best = selectBestAndroidOffer(product);
+    androidOfferToken = best.offer?.offerTokenAndroid || null;
+    if (best.basePrice && best.basePrice > 0) {
+      numericPrice = best.basePrice;
+    }
+    if (best.baseDisplayPrice) {
+      displayPrice = best.baseDisplayPrice;
+    }
+    if (best.baseCurrency) {
+      currency = best.baseCurrency;
+    }
+    hasFreeTrial = best.hasFreeTrial;
+    trialTitle = best.trialTitle;
+    trialDurationPhrase = best.trialDurationPhrase;
+  } else if (isIOSProduct(product) && isEligibleForIntro) {
     // 1. Prefer standardized StoreKit 2 subscriptionOffers (accurate period.value * periodCount)
     const introOffer = product.subscriptionOffers?.find((offer) => {
       const offerType = String((offer as any)?.type || '').toLowerCase();
@@ -174,6 +288,10 @@ function buildPlanPricing(
     }
   }
 
+  const pricePerMonthString = isAnnual
+    ? formatCurrencyAmount(numericPrice / 12, currency)
+    : displayPrice;
+
   return {
     loaded: true,
     available: true,
@@ -183,15 +301,117 @@ function buildPlanPricing(
     hasFreeTrial,
     trialTitle,
     trialDurationPhrase,
+    androidOfferToken,
   };
 }
 
 let isInitialized = false;
 let initPromise: Promise<void> | null = null;
 let cachedProducts: ProductSubscription[] = [];
+let activeUserId: string | undefined;
+let cachedProStatus: ProStatusInfo = { isPro: false, plan: 'FREE', isLifetime: false };
+const proListeners = new Set<(status: ProStatusInfo) => void>();
+
+function notifyProListeners(next: ProStatusInfo) {
+  cachedProStatus = next;
+  proListeners.forEach((listener) => {
+    try {
+      listener(next);
+    } catch {
+      // Ignore individual listener errors
+    }
+  });
+}
+
+async function resolveCurrentUserId(explicitUserId?: string): Promise<string | undefined> {
+  if (explicitUserId) {
+    activeUserId = explicitUserId;
+    return explicitUserId;
+  }
+  if (activeUserId) return activeUserId;
+  try {
+    const { data } = await supabase.auth.getSession();
+    if (data.session?.user?.id) {
+      activeUserId = data.session.user.id;
+      return activeUserId;
+    }
+  } catch {
+    // Ignore session lookup errors
+  }
+  return undefined;
+}
+
+async function fetchRemoteProStatus(userId?: string): Promise<ProStatusInfo | null> {
+  const uid = await resolveCurrentUserId(userId);
+  if (!uid) return null;
+
+  try {
+    const { data, error } = await supabase
+      .from('profiles')
+      .select('is_pro, pro_plan, pro_expires_at')
+      .eq('id', uid)
+      .maybeSingle();
+
+    if (error || !data) {
+      return null;
+    }
+
+    const plan = (String((data as any).pro_plan || 'FREE').toUpperCase() as ProPlanTier) || 'FREE';
+    const expiresAt = (data as any).pro_expires_at ? Date.parse((data as any).pro_expires_at) : null;
+    const isLifetime = plan === 'LIFETIME';
+    const isNotExpired = !expiresAt || Number.isNaN(expiresAt) || expiresAt > Date.now();
+    const isPro = isLifetime || (Boolean((data as any).is_pro) && isNotExpired);
+
+    return {
+      isPro,
+      plan: isPro ? (plan === 'FREE' ? 'MONTHLY' : plan) : 'FREE',
+      isLifetime,
+    };
+  } catch {
+    return null;
+  }
+}
+
+async function persistProToRemote(plan: 'MONTHLY' | 'ANNUAL', userId?: string): Promise<void> {
+  const uid = await resolveCurrentUserId(userId);
+  if (!uid) return;
+
+  try {
+    // Never overwrite LIFETIME founding crew status
+    const current = await fetchRemoteProStatus(uid);
+    if (current?.isLifetime) return;
+
+    await supabase
+      .from('profiles')
+      .update({
+        is_pro: true,
+        pro_plan: plan,
+        pro_updated_at: new Date().toISOString(),
+      })
+      .eq('id', uid);
+  } catch (err) {
+    console.warn('[SubscriptionService] Failed to sync Pro status to profile:', err);
+  }
+}
+
+const STORE_NAME = Platform.OS === 'android' ? 'Google Play' : 'the App Store';
 
 export const SubscriptionService = {
-  async init(_userId?: string): Promise<void> {
+  getCachedProStatus(): ProStatusInfo {
+    return cachedProStatus;
+  },
+
+  subscribe(listener: (status: ProStatusInfo) => void): () => void {
+    proListeners.add(listener);
+    return () => {
+      proListeners.delete(listener);
+    };
+  },
+
+  async init(userId?: string): Promise<void> {
+    if (userId) {
+      activeUserId = userId;
+    }
     if (isInitialized) return;
     if (initPromise) return initPromise;
 
@@ -202,7 +422,7 @@ export const SubscriptionService = {
           isInitialized = true;
         }
       } catch (error) {
-        console.warn('[SubscriptionService] StoreKit init error:', error);
+        console.warn('[SubscriptionService] Store connection init error:', error);
       } finally {
         initPromise = null;
       }
@@ -224,7 +444,7 @@ export const SubscriptionService = {
       cachedProducts = list;
       return list;
     } catch (error) {
-      console.warn('[SubscriptionService] Error fetching StoreKit products:', error);
+      console.warn('[SubscriptionService] Error fetching store products:', error);
       return cachedProducts;
     }
   },
@@ -283,20 +503,21 @@ export const SubscriptionService = {
   },
 
   async purchasePlan(
-    planType: 'monthly' | 'annual'
+    planType: 'monthly' | 'annual',
+    userId?: string
   ): Promise<{ success: boolean; purchase?: Purchase; error?: string }> {
-    await this.init();
+    await this.init(userId);
     if (!isInitialized) {
       return {
         success: false,
-        error: 'Unable to connect to the App Store. Please ensure In-App Purchases are enabled on your device.',
+        error: `Unable to connect to ${STORE_NAME}. Please ensure In-App Purchases are enabled on your device.`,
       };
     }
 
     const targetProductId =
       planType === 'monthly' ? IAP_PRODUCT_IDS.MONTHLY : IAP_PRODUCT_IDS.ANNUAL;
 
-    // Ensure product is loaded from StoreKit before requesting purchase
+    // Ensure product is loaded from StoreKit / Google Play before requesting purchase
     let products = cachedProducts;
     if (!products.find((p) => p.id === targetProductId)) {
       products = await this.fetchStoreProducts();
@@ -305,9 +526,13 @@ export const SubscriptionService = {
     if (!targetProduct) {
       return {
         success: false,
-        error: 'This subscription plan is currently unavailable from the App Store. Please try again in a moment.',
+        error: `This subscription plan is currently unavailable from ${STORE_NAME}. Please try again in a moment.`,
       };
     }
+
+    const androidOfferToken = isAndroidProduct(targetProduct)
+      ? selectBestAndroidOffer(targetProduct).offer?.offerTokenAndroid || null
+      : null;
 
     return new Promise((resolve) => {
       let settled = false;
@@ -331,6 +556,11 @@ export const SubscriptionService = {
         } catch (finishErr) {
           console.warn('[SubscriptionService] finishTransaction warning:', finishErr);
         }
+
+        const planTier: 'MONTHLY' | 'ANNUAL' = planType === 'annual' ? 'ANNUAL' : 'MONTHLY';
+        await persistProToRemote(planTier, userId);
+        notifyProListeners({ isPro: true, plan: planTier, isLifetime: false });
+
         finish({ success: true, purchase });
       });
 
@@ -352,14 +582,19 @@ export const SubscriptionService = {
       timeoutId = setTimeout(() => {
         finish({
           success: false,
-          error: 'The App Store request timed out. Please try again.',
+          error: `The ${STORE_NAME} request timed out. Please try again.`,
         });
       }, 90_000);
 
       void requestPurchase({
         request: {
           apple: { sku: targetProductId },
-          google: { skus: [targetProductId] },
+          google: {
+            skus: [targetProductId],
+            ...(androidOfferToken
+              ? { subscriptionOffers: [{ sku: targetProductId, offerToken: androidOfferToken }] }
+              : {}),
+          },
         },
         type: 'subs',
       }).catch((err: any) => {
@@ -370,22 +605,34 @@ export const SubscriptionService = {
         } else {
           finish({
             success: false,
-            error: message || 'Unable to start App Store purchase.',
+            error: message || `Unable to start ${STORE_NAME} purchase.`,
           });
         }
       });
     });
   },
 
-  async restorePurchases(): Promise<{ success: boolean; isPro: boolean; error?: string }> {
+  async restorePurchases(userId?: string): Promise<{ success: boolean; isPro: boolean; error?: string }> {
     try {
-      await this.init();
+      await this.init(userId);
+      const remoteStatus = await fetchRemoteProStatus(userId);
+      if (remoteStatus?.isPro) {
+        notifyProListeners(remoteStatus);
+        return { success: true, isPro: true };
+      }
+
       if (!isInitialized) {
-        return { success: false, isPro: false, error: 'Unable to connect to the App Store.' };
+        return { success: false, isPro: false, error: `Unable to connect to ${STORE_NAME}.` };
       }
       await iapRestorePurchases();
       const active = await getActiveSubscriptions(ALL_SUBSCRIPTION_SKUS);
       const isPro = Array.isArray(active) && active.length > 0;
+      if (isPro) {
+        const hasAnnual = active.some((sub: any) => sub?.productId === IAP_PRODUCT_IDS.ANNUAL);
+        const planTier: 'MONTHLY' | 'ANNUAL' = hasAnnual ? 'ANNUAL' : 'MONTHLY';
+        await persistProToRemote(planTier, userId);
+        notifyProListeners({ isPro: true, plan: planTier, isLifetime: false });
+      }
       return { success: true, isPro };
     } catch (error: any) {
       return {
@@ -396,13 +643,38 @@ export const SubscriptionService = {
     }
   },
 
-  async checkProStatus(): Promise<boolean> {
+  async getProStatus(userId?: string): Promise<ProStatusInfo> {
     try {
-      await this.init();
-      if (!isInitialized) return false;
-      return Boolean(await hasActiveSubscriptions(ALL_SUBSCRIPTION_SKUS));
+      const remoteStatus = await fetchRemoteProStatus(userId);
+      if (remoteStatus?.isPro) {
+        notifyProListeners(remoteStatus);
+        return remoteStatus;
+      }
+
+      await this.init(userId);
+      if (isInitialized) {
+        const storeActive = Boolean(await hasActiveSubscriptions(ALL_SUBSCRIPTION_SKUS));
+        if (storeActive) {
+          const active = await getActiveSubscriptions(ALL_SUBSCRIPTION_SKUS).catch(() => []);
+          const hasAnnual = Array.isArray(active) && active.some((sub: any) => sub?.productId === IAP_PRODUCT_IDS.ANNUAL);
+          const planTier: 'MONTHLY' | 'ANNUAL' = hasAnnual ? 'ANNUAL' : 'MONTHLY';
+          await persistProToRemote(planTier, userId);
+          const next: ProStatusInfo = { isPro: true, plan: planTier, isLifetime: false };
+          notifyProListeners(next);
+          return next;
+        }
+      }
+
+      const free: ProStatusInfo = { isPro: false, plan: 'FREE', isLifetime: false };
+      notifyProListeners(free);
+      return free;
     } catch {
-      return false;
+      return cachedProStatus;
     }
+  },
+
+  async checkProStatus(userId?: string): Promise<boolean> {
+    const status = await this.getProStatus(userId);
+    return status.isPro;
   },
 };

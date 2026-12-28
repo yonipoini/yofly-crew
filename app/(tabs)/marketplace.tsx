@@ -22,6 +22,7 @@ import {
   ListingCategory,
 } from '../../src/types/marketplace';
 import { MarketplaceService } from '../../src/services/MarketplaceService';
+import { SubscriptionService } from '../../src/services/SubscriptionService';
 import { MarketplaceModerationService } from '../../src/services/MarketplaceModerationService';
 import { ModerationService } from '../../src/services/ModerationService';
 import { ChatService } from '../../src/services/ChatService';
@@ -91,7 +92,37 @@ export default function MarketplaceScreen() {
   const [remoteCrewAccess, setRemoteCrewAccess] = useState<boolean | null>(null);
   const [hiddenListingIds, setHiddenListingIds] = useState<string[]>([]);
   const [sellerMessageRooms, setSellerMessageRooms] = useState<ChatRoom[]>([]);
+  const [isProMember, setIsProMember] = useState(() => SubscriptionService.getCachedProStatus().isPro);
   const router = useRouter();
+
+  useEffect(() => {
+    let active = true;
+    const unsubscribe = SubscriptionService.subscribe((next) => {
+      if (active) setIsProMember(next.isPro);
+    });
+    void SubscriptionService.checkProStatus(user?.id).then((pro) => {
+      if (active) setIsProMember(pro);
+    });
+    return () => {
+      active = false;
+      unsubscribe();
+    };
+  }, [user?.id]);
+
+  const handleOpenCreateListing = () => {
+    if (!isProMember) {
+      Alert.alert(
+        'YoFly Pro Feature',
+        'Posting Marketplace & Crashpad listings is a YoFly Pro feature. Browsing is always free — start your 14-day free trial to post unlimited listings.',
+        [
+          { text: 'Not Now', style: 'cancel' },
+          { text: 'Unlock Pro', onPress: () => router.push('/subscription') },
+        ]
+      );
+      return;
+    }
+    router.push('/create-listing');
+  };
   const hasAuthSession = Boolean(user?.id || profile.verifiedCrew || profile.verifiedMarketplace);
   const hasCrewAccess = Boolean(profile.verifiedCrew || profile.verifiedMarketplace || remoteCrewAccess);
   const canBrowseMarketplace = Boolean(hasAuthSession && hasCrewAccess);
@@ -553,10 +584,10 @@ export default function MarketplaceScreen() {
             <TouchableOpacity
               style={[styles.listBtn, !canPostMarketplace && styles.listBtnDisabled]}
               disabled={!canPostMarketplace}
-              onPress={() => router.push('/create-listing')}
+              onPress={handleOpenCreateListing}
             >
-              <Ionicons name="add" size={16} color={theme.colors.background} />
-              <Text style={styles.listBtnText} numberOfLines={1}>List</Text>
+              <Ionicons name={isProMember ? 'add' : 'lock-closed'} size={15} color={theme.colors.background} />
+              <Text style={styles.listBtnText} numberOfLines={1}>{isProMember ? 'List' : 'Pro'}</Text>
             </TouchableOpacity>
           </View>
         </View>
@@ -647,10 +678,10 @@ export default function MarketplaceScreen() {
           <TouchableOpacity
             style={[styles.ownerSummaryAction, !canPostMarketplace && styles.ownerSummaryActionDisabled]}
             disabled={!canPostMarketplace}
-            onPress={() => router.push('/create-listing')}
+            onPress={handleOpenCreateListing}
           >
-            <Ionicons name="add-circle-outline" size={16} color={theme.colors.background} />
-            <Text style={styles.ownerSummaryActionText}>New Listing</Text>
+            <Ionicons name={isProMember ? 'add-circle-outline' : 'lock-closed-outline'} size={16} color={theme.colors.background} />
+            <Text style={styles.ownerSummaryActionText}>{isProMember ? 'New Listing' : 'Unlock Pro'}</Text>
           </TouchableOpacity>
         </View>
       ) : null}
@@ -713,7 +744,7 @@ export default function MarketplaceScreen() {
               <Text style={styles.emptyTitle}>{emptyTitle}</Text>
               <Text style={styles.emptyText}>{emptyMessage}</Text>
               {canPostMarketplace ? (
-                <TouchableOpacity style={styles.emptyAction} onPress={() => router.push('/create-listing')}>
+                <TouchableOpacity style={styles.emptyAction} onPress={handleOpenCreateListing}>
                   <Ionicons name="add-circle-outline" size={18} color={theme.colors.background} />
                   <Text style={styles.emptyActionText}>
                     {viewMode === 'MINE' ? 'Create your first listing' : 'Create the first listing'}
@@ -762,7 +793,7 @@ export default function MarketplaceScreen() {
               <Text style={styles.emptyTitle}>{emptyTitle}</Text>
               <Text style={styles.emptyText}>{emptyMessage}</Text>
               {canPostMarketplace ? (
-                <TouchableOpacity style={styles.emptyAction} onPress={() => router.push('/create-listing')}>
+                <TouchableOpacity style={styles.emptyAction} onPress={handleOpenCreateListing}>
                   <Ionicons name="add-circle-outline" size={18} color={theme.colors.background} />
                   <Text style={styles.emptyActionText}>Create the first listing</Text>
                 </TouchableOpacity>

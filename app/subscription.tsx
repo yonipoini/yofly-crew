@@ -10,6 +10,7 @@ import {
   Alert,
   Linking,
   ActivityIndicator,
+  Platform,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
@@ -28,18 +29,29 @@ export default function SubscriptionScreen() {
   const [selectedPlan, setSelectedPlan] = useState<'monthly' | 'annual'>('monthly');
   const [isProcessing, setIsProcessing] = useState(false);
   const [planDetails, setPlanDetails] = useState<PlanDetailsMap>(DEFAULT_PLAN_DETAILS);
+  const [proStatus, setProStatus] = useState(SubscriptionService.getCachedProStatus());
+
+  const storeAccountLabel = Platform.OS === 'android' ? 'Google Play' : 'Apple ID';
 
   useEffect(() => {
     let active = true;
+    const unsubscribe = SubscriptionService.subscribe((next) => {
+      if (active) setProStatus(next);
+    });
     void (async () => {
       await SubscriptionService.init(user?.id);
-      const details = await SubscriptionService.getPlanDetails();
+      const [details, status] = await Promise.all([
+        SubscriptionService.getPlanDetails(),
+        SubscriptionService.getProStatus(user?.id),
+      ]);
       if (active) {
         setPlanDetails(details);
+        setProStatus(status);
       }
     })();
     return () => {
       active = false;
+      unsubscribe();
     };
   }, [user?.id]);
 
@@ -48,7 +60,7 @@ export default function SubscriptionScreen() {
   const handleStartTrial = async () => {
     setIsProcessing(true);
     try {
-      const result = await SubscriptionService.purchasePlan(selectedPlan);
+      const result = await SubscriptionService.purchasePlan(selectedPlan, user?.id);
       if (result.success) {
         const activationMessage = selectedPlanDetails.hasFreeTrial
           ? `Welcome to YoFly Pro! Your ${selectedPlanDetails.trialDurationPhrase} free trial is active and all features are unlocked.`
@@ -71,11 +83,14 @@ export default function SubscriptionScreen() {
   const handleRestorePurchases = async () => {
     setIsProcessing(true);
     try {
-      const result = await SubscriptionService.restorePurchases();
+      const result = await SubscriptionService.restorePurchases(user?.id);
       if (result.success && result.isPro) {
         Alert.alert('Purchases Restored', 'Your YoFly Pro subscription status has been verified.');
       } else {
-        Alert.alert('No Active Subscription', 'No prior active YoFly Pro subscription was found for your Apple ID.');
+        Alert.alert(
+          'No Active Subscription',
+          `No prior active YoFly Pro subscription was found for your ${storeAccountLabel} account.`
+        );
       }
     } catch (error: any) {
       Alert.alert('Restore Failed', error?.message || 'Unable to restore purchases.');
@@ -113,37 +128,13 @@ export default function SubscriptionScreen() {
 
         <View style={styles.featuresList}>
           <View style={styles.featureRow}>
-            <View style={[styles.iconCircle, { backgroundColor: '#00E5FF22' }]}>
-              <Ionicons name="flash" size={20} color="#00E5FF" />
-            </View>
-            <View style={styles.featureCopy}>
-              <Text style={[styles.featureTitle, { color: theme.colors.text }]}>Live Flight & Delay Alerts</Text>
-              <Text style={[styles.featureSub, { color: theme.colors.textMuted }]}>
-                Slamkicker alerts, FAA delay spikes, gate shifts & TSA wait times.
-              </Text>
-            </View>
-          </View>
-
-          <View style={styles.featureRow}>
             <View style={[styles.iconCircle, { backgroundColor: '#FF3B3022' }]}>
               <Ionicons name="alert-circle" size={20} color="#FF3B30" />
             </View>
             <View style={styles.featureCopy}>
               <Text style={[styles.featureTitle, { color: theme.colors.text }]}>Emergency Beacon SOS Safety</Text>
               <Text style={[styles.featureSub, { color: theme.colors.textMuted }]}>
-                Instant emergency contact SMS dispatch & automated safety check-ins.
-              </Text>
-            </View>
-          </View>
-
-          <View style={styles.featureRow}>
-            <View style={[styles.iconCircle, { backgroundColor: '#AF52DE22' }]}>
-              <Ionicons name="mic" size={20} color="#AF52DE" />
-            </View>
-            <View style={styles.featureCopy}>
-              <Text style={[styles.featureTitle, { color: theme.colors.text }]}>Unlimited Voice Translator & Dictation</Text>
-              <Text style={[styles.featureSub, { color: theme.colors.textMuted }]}>
-                Hands-free voice notes & real-time crew dictation across languages.
+                Instant emergency contact SMS dispatch & automated safety check-ins on layovers.
               </Text>
             </View>
           </View>
@@ -153,9 +144,33 @@ export default function SubscriptionScreen() {
               <Ionicons name="pricetags" size={20} color="#34C759" />
             </View>
             <View style={styles.featureCopy}>
-              <Text style={[styles.featureTitle, { color: theme.colors.text }]}>Unlimited Marketplace & Crashpads</Text>
+              <Text style={[styles.featureTitle, { color: theme.colors.text }]}>Unlimited Marketplace & Crashpad Posting</Text>
               <Text style={[styles.featureSub, { color: theme.colors.textMuted }]}>
-                Post gear, luggage, & crashpad listings with no restrictions.
+                Post gear, luggage, services & crashpad listings with no limits.
+              </Text>
+            </View>
+          </View>
+
+          <View style={styles.featureRow}>
+            <View style={[styles.iconCircle, { backgroundColor: '#00E5FF22' }]}>
+              <Ionicons name="shield-checkmark" size={20} color="#00E5FF" />
+            </View>
+            <View style={styles.featureCopy}>
+              <Text style={[styles.featureTitle, { color: theme.colors.text }]}>YoFly Crew Pro Elite Badge</Text>
+              <Text style={[styles.featureSub, { color: theme.colors.textMuted }]}>
+                Stand out with the verified Pro Elite badge across your crew profile.
+              </Text>
+            </View>
+          </View>
+
+          <View style={styles.featureRow}>
+            <View style={[styles.iconCircle, { backgroundColor: '#AF52DE22' }]}>
+              <Ionicons name="sparkles" size={20} color="#AF52DE" />
+            </View>
+            <View style={styles.featureCopy}>
+              <Text style={[styles.featureTitle, { color: theme.colors.text }]}>Early Access to New Pro Crew Tools</Text>
+              <Text style={[styles.featureSub, { color: theme.colors.textMuted }]}>
+                Includes every upcoming Pro upgrade automatically as we roll them out.
               </Text>
             </View>
           </View>
@@ -218,21 +233,34 @@ export default function SubscriptionScreen() {
           </TouchableOpacity>
         </View>
 
-        <TouchableOpacity
-          style={[styles.actionButton, isProcessing && { opacity: 0.7 }]}
-          onPress={handleStartTrial}
-          disabled={isProcessing}
-        >
-          {isProcessing ? (
-            <ActivityIndicator color="#000000" />
-          ) : (
-            <Text style={styles.actionButtonText}>
-              {selectedPlanDetails.hasFreeTrial
-                ? `Start ${selectedPlanDetails.trialTitle} Free Trial`
-                : 'Subscribe Now'}
+        {proStatus.isPro ? (
+          <View
+            style={[
+              styles.actionButton,
+              { backgroundColor: '#34C75922', borderWidth: 1, borderColor: '#34C759' },
+            ]}
+          >
+            <Text style={[styles.actionButtonText, { color: '#34C759' }]}>
+              {proStatus.isLifetime ? 'Founding Crew Lifetime Pro Active' : 'YoFly Pro Active'}
             </Text>
-          )}
-        </TouchableOpacity>
+          </View>
+        ) : (
+          <TouchableOpacity
+            style={[styles.actionButton, isProcessing && { opacity: 0.7 }]}
+            onPress={handleStartTrial}
+            disabled={isProcessing}
+          >
+            {isProcessing ? (
+              <ActivityIndicator color="#000000" />
+            ) : (
+              <Text style={styles.actionButtonText}>
+                {selectedPlanDetails.hasFreeTrial
+                  ? `Start ${selectedPlanDetails.trialTitle} Free Trial`
+                  : 'Subscribe Now'}
+              </Text>
+            )}
+          </TouchableOpacity>
+        )}
 
         <View style={styles.disclaimerContainer}>
           <Text style={[styles.disclaimerText, { color: theme.colors.textMuted }]}>
@@ -241,8 +269,8 @@ export default function SubscriptionScreen() {
                 • <Text style={{ fontWeight: '700' }}>{selectedPlanDetails.trialTitle} Free Trial:</Text> New subscribers receive a {selectedPlanDetails.trialDurationPhrase} free trial. You will not be charged if you cancel at least 24 hours before the trial ends.{'\n'}
               </>
             ) : null}
-            • <Text style={{ fontWeight: '700' }}>Auto-Renewal:</Text> Payment will be charged to your Apple ID account at confirmation of purchase. Subscriptions automatically renew unless auto-renew is turned off at least 24 hours before the end of the current period ({planDetails.monthly.priceString}/month for Monthly Plan or {planDetails.annual.priceString}/year for Annual Plan).{'\n'}
-            • <Text style={{ fontWeight: '700' }}>Manage Subscriptions:</Text> You can manage or cancel your subscription at any time in your device Account Settings after purchase.
+            • <Text style={{ fontWeight: '700' }}>Auto-Renewal:</Text> Payment will be charged to your {storeAccountLabel} account at confirmation of purchase. Subscriptions automatically renew unless auto-renew is turned off at least 24 hours before the end of the current period ({planDetails.monthly.priceString}/month for Monthly Plan or {planDetails.annual.priceString}/year for Annual Plan).{'\n'}
+            • <Text style={{ fontWeight: '700' }}>Manage Subscriptions:</Text> You can manage or cancel your subscription at any time in your {storeAccountLabel} Account Settings after purchase.
           </Text>
         </View>
 

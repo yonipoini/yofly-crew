@@ -31,6 +31,7 @@ import {
   MarketplaceVertical,
 } from '../src/types/marketplace';
 import { MarketplaceService } from '../src/services/MarketplaceService';
+import { SubscriptionService } from '../src/services/SubscriptionService';
 import { ContentFilterService } from '../src/services/ContentFilterService';
 import { getActiveOpsAirportCode } from '../src/utils/airportContext';
 import { AppSyncService } from '../src/services/AppSyncService';
@@ -73,6 +74,26 @@ export default function CreateListingScreen() {
   const { user } = useAuth();
   const { profile, isReady: isProfileReady } = useProfile();
   const styles = useMemo(() => createStyles(theme), [theme]);
+
+  useEffect(() => {
+    if (id) return; // Allow editing existing listings
+    let active = true;
+    void SubscriptionService.checkProStatus(user?.id).then((isPro) => {
+      if (active && !isPro) {
+        Alert.alert(
+          'YoFly Pro Feature',
+          'Posting Marketplace & Crashpad listings requires YoFly Pro. Start your 14-day free trial to post unlimited listings.',
+          [
+            { text: 'Not Now', style: 'cancel', onPress: () => router.back() },
+            { text: 'Unlock Pro', onPress: () => router.replace('/subscription') },
+          ]
+        );
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [id, router, user?.id]);
   const activeAirportCode = getActiveOpsAirportCode(profile);
   const [draft, setDraft] = useState<CreateListingInput>({
     title: '',

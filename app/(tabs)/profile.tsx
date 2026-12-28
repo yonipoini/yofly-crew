@@ -65,7 +65,7 @@ export default function ProfileScreen() {
   const displayAirline = getProfileDisplayAirline(profile);
   const displayEmail = getProfileDisplayEmail(profile, user?.email);
   const [isBeaconModalVisible, setIsBeaconModalVisible] = useState(false);
-  const [isProMember, setIsProMember] = useState(false);
+  const [isProMember, setIsProMember] = useState(() => SubscriptionService.getCachedProStatus().isPro);
   const [isUploadingAvatar, setIsUploadingAvatar] = useState(false);
   const [isEditingName, setIsEditingName] = useState(false);
   const [nameDraft, setNameDraft] = useState(profile.fullName || '');
@@ -181,15 +181,19 @@ export default function ProfileScreen() {
   useFocusEffect(
     useCallback(() => {
       let active = true;
-      void SubscriptionService.checkProStatus().then((pro) => {
+      const unsubscribe = SubscriptionService.subscribe((next) => {
+        if (active) setIsProMember(next.isPro);
+      });
+      void SubscriptionService.checkProStatus(user?.id).then((pro) => {
         if (active) {
           setIsProMember(pro);
         }
       });
       return () => {
         active = false;
+        unsubscribe();
       };
-    }, [])
+    }, [user?.id])
   );
   const beaconContacts = useMemo(
     () => normalizeEmergencyContacts(profile.emergencyContacts, profile.emergencyPhone),
@@ -584,14 +588,38 @@ export default function ProfileScreen() {
               key={card.key}
               style={[styles.infoCard, card.key === 'beacon' && styles.infoCardInteractive]}
               activeOpacity={card.key === 'beacon' ? 0.9 : 1}
-              onPress={card.key === 'beacon' ? () => setIsBeaconModalVisible(true) : undefined}
+              onPress={
+                card.key === 'beacon'
+                  ? () => {
+                      if (!isProMember) {
+                        Alert.alert(
+                          'YoFly Pro Feature',
+                          'Emergency Beacon SOS is a YoFly Pro feature. Start your 14-day free trial to add emergency contacts and arm Beacon SOS.',
+                          [
+                            { text: 'Not Now', style: 'cancel' },
+                            { text: 'Unlock Pro', onPress: () => router.push('/subscription') },
+                          ]
+                        );
+                        return;
+                      }
+                      setIsBeaconModalVisible(true);
+                    }
+                  : undefined
+              }
             >
               <View style={styles.infoCardHeader}>
                 <View style={[styles.infoIconWrap, { backgroundColor: card.color + '18', borderColor: card.color + '40' }]}>
                   <Ionicons name={card.icon} size={15} color={card.color} />
                 </View>
                 {card.key === 'beacon' && (
-                  <Ionicons name="chevron-forward" size={14} color={theme.colors.textMuted} />
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                    {!isProMember && (
+                      <View style={{ backgroundColor: '#00E5FF22', borderColor: '#00E5FF66', borderWidth: 1, paddingHorizontal: 6, paddingVertical: 2, borderRadius: 6 }}>
+                        <Text style={{ color: '#00E5FF', fontSize: 10, fontWeight: '800' }}>PRO</Text>
+                      </View>
+                    )}
+                    <Ionicons name="chevron-forward" size={14} color={theme.colors.textMuted} />
+                  </View>
                 )}
               </View>
               <View style={styles.infoCardBody}>
@@ -621,7 +649,24 @@ export default function ProfileScreen() {
 
             <TouchableOpacity
               style={styles.quickRow}
-              onPress={() => router.push(profile.verifiedCrew ? '/create-listing' : '/manual-review')}
+              onPress={() => {
+                if (!profile.verifiedCrew) {
+                  router.push('/manual-review');
+                  return;
+                }
+                if (!isProMember) {
+                  Alert.alert(
+                    'YoFly Pro Feature',
+                    'Posting Marketplace & Crashpad listings requires YoFly Pro. Browsing is always free — start your 14-day free trial to post unlimited listings.',
+                    [
+                      { text: 'Not Now', style: 'cancel' },
+                      { text: 'Unlock Pro', onPress: () => router.push('/subscription') },
+                    ]
+                  );
+                  return;
+                }
+                router.push('/create-listing');
+              }}
             >
               <View style={styles.quickRowIcon}>
                 <Ionicons
