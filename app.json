@@ -3,7 +3,7 @@
     "name": "YoFly Crew",
     "slug": "yofly-crew",
     "scheme": "yoflycrew",
-    "version": "1.3.0",
+    "version": "1.4.0",
     "orientation": "default",
     "icon": "./assets/app-icon-square.png",
     "userInterfaceStyle": "dark",
@@ -31,7 +31,7 @@
     },
     "android": {
       "package": "com.yoflycrew.app",
-      "versionCode": 4,
+      "versionCode": 253,
       "adaptiveIcon": {
         "backgroundColor": "#000000",
         "foregroundImage": "./assets/android-icon-foreground.png"
