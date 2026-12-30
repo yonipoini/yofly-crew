@@ -11,6 +11,11 @@ import { CrewPresenceService } from '../services/CrewPresenceService';
 import { CrewVerificationMethod, CrewVerificationStatus } from '../types/verification';
 import { useProfile } from './ProfileContext';
 import { ModerationService } from '../services/ModerationService';
+import {
+  PlatformAnalyticsService,
+  getCurrentPlatform,
+  getDefaultSignupSource,
+} from '../services/PlatformAnalyticsService';
 
 interface AuthContextValue {
   session: Session | null;
@@ -427,6 +432,7 @@ export const AuthProvider: React.FC<React.PropsWithChildren> = ({ children }) =>
       return;
     }
 
+    void PlatformAnalyticsService.recordSessionHeartbeat(session.user.id);
     void syncVerifiedProfile(session.user).catch((error) => {
       console.warn('Failed to sync crew profile after auth event:', error);
     });
@@ -477,6 +483,8 @@ export const AuthProvider: React.FC<React.PropsWithChildren> = ({ children }) =>
             role_label: effectiveRole,
             airline: verification.airlineName || effectiveAirline,
             base_airport: effectiveBase,
+            signup_platform: getCurrentPlatform(),
+            signup_source: getDefaultSignupSource(),
           },
         },
       });

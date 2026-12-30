@@ -7,3 +7,4 @@
 3. **No Native-Module OTA Crashes:** Never introduce top-level imports of native modules that are not compiled into the live store binaries (e.g., guard optional modules safely before publishing OTAs).
 4. **No Automatic Version Upgrades:** Do NOT modify `expo.version` in `app.json` or `package.json` unless explicitly requested.
 5. **Strict Airline Email Enforcement:** Never weaken airline work-email verification; personal domains (`@gmail.com`, etc.) must stay blocked client-side and server-side.
+6. **Platform-Specific Store Notes:** Never mention iOS/Apple in Google Play (Android) release notes, and never mention Android/Google Play in App Store (iOS) release notes.
