@@ -32,6 +32,7 @@ export default function AuthScreen() {
   const [mode, setMode] = useState<AuthMode>(params.mode === 'signup' ? 'signup' : 'signin');
   const [page, setPage] = useState<AuthPage>(params.page === 'intro' ? 'intro' : 'form');
   const [fullName, setFullName] = useState('');
+  const [roleLabel, setRoleLabel] = useState<'Flight Attendant' | 'Pilot' | ''>('');
   const [email, setEmail] = useState(typeof params.email === 'string' ? params.email : '');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
@@ -105,6 +106,10 @@ export default function AuthScreen() {
 
     try {
       if (mode === 'signup') {
+        if (!roleLabel) {
+          setAuthError('Select your crew role (Flight Attendant or Pilot).');
+          return;
+        }
         if (!agreedToEula) {
           setAuthError('You must read and agree to the EULA to create an account.');
           return;
@@ -113,6 +118,7 @@ export default function AuthScreen() {
           email,
           password,
           fullName: fullName.trim() || undefined,
+          roleLabel,
         });
         setPendingConfirmEmail(result.normalizedEmail);
         Alert.alert(
@@ -275,6 +281,42 @@ export default function AuthScreen() {
                         autoCorrect={false}
                         style={styles.input}
                       />
+                    </View>
+
+                    <Text style={styles.fieldLabel}>Crew role</Text>
+                    <View style={styles.modeRow}>
+                      <TouchableOpacity
+                        style={[styles.modeChip, roleLabel === 'Flight Attendant' && styles.modeChipActive]}
+                        onPress={() => {
+                          setRoleLabel('Flight Attendant');
+                          setAuthError('');
+                        }}
+                      >
+                        <Text
+                          style={[
+                            styles.modeChipText,
+                            roleLabel === 'Flight Attendant' && styles.modeChipTextActive,
+                          ]}
+                        >
+                          Flight Attendant
+                        </Text>
+                      </TouchableOpacity>
+                      <TouchableOpacity
+                        style={[styles.modeChip, roleLabel === 'Pilot' && styles.modeChipActive]}
+                        onPress={() => {
+                          setRoleLabel('Pilot');
+                          setAuthError('');
+                        }}
+                      >
+                        <Text
+                          style={[
+                            styles.modeChipText,
+                            roleLabel === 'Pilot' && styles.modeChipTextActive,
+                          ]}
+                        >
+                          Pilot
+                        </Text>
+                      </TouchableOpacity>
                     </View>
                   </>
                 ) : null}
