@@ -61,3 +61,32 @@ BEGIN
     USING (true);
   END IF;
 END $$;
+
+-- Automatically copy signup_platform & signup_source from auth.users metadata on profile insert
+-- so even unconfirmed brand-new signups immediately show Apple (iOS) vs Android on /admin.
+CREATE OR REPLACE FUNCTION public.populate_profile_signup_platform()
+RETURNS trigger
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, auth
+AS $$
+DECLARE
+  v_meta JSONB;
+BEGIN
+  IF NEW.signup_platform IS NULL OR NEW.signup_source IS NULL THEN
+    SELECT raw_user_meta_data INTO v_meta FROM auth.users WHERE id = NEW.id;
+    IF v_meta IS NOT NULL THEN
+      NEW.signup_platform := COALESCE(NEW.signup_platform, NULLIF(lower(v_meta->>'signup_platform'), ''));
+      NEW.last_platform := COALESCE(NEW.last_platform, NEW.signup_platform);
+      NEW.signup_source := COALESCE(NEW.signup_source, NULLIF(lower(v_meta->>'signup_source'), ''));
+    END IF;
+  END IF;
+  RETURN NEW;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS populate_profile_signup_platform_trigger ON public.profiles;
+CREATE TRIGGER populate_profile_signup_platform_trigger
+BEFORE INSERT ON public.profiles
+FOR EACH ROW
+EXECUTE FUNCTION public.populate_profile_signup_platform();

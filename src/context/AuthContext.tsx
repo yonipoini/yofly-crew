@@ -339,6 +339,11 @@ export const AuthProvider: React.FC<React.PropsWithChildren> = ({ children }) =>
     const subscription = AppState.addEventListener('change', (state) => {
       if (state === 'active') {
         supabase.auth.startAutoRefresh();
+        void supabase.auth.getSession().then(({ data }) => {
+          if (data.session?.user?.id) {
+            void PlatformAnalyticsService.recordSessionHeartbeat(data.session.user.id);
+          }
+        });
       } else {
         supabase.auth.stopAutoRefresh();
       }
