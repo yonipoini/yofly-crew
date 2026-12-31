@@ -33,6 +33,7 @@ interface AuthContextValue {
     baseAirport?: string;
   }) => Promise<{ airlineName?: string; normalizedEmail: string }>;
   resendVerificationEmail: (email: string) => Promise<void>;
+  verifySignupOtp: (params: { email: string; token: string }) => Promise<void>;
   signInWithWorkEmail: (params: { email: string; password: string }) => Promise<void>;
   sendPasswordRecoveryEmail: (email: string) => Promise<void>;
   updatePassword: (password: string) => Promise<void>;
@@ -339,7 +340,7 @@ export const AuthProvider: React.FC<React.PropsWithChildren> = ({ children }) =>
     const subscription = AppState.addEventListener('change', (state) => {
       if (state === 'active') {
         supabase.auth.startAutoRefresh();
-        void supabase.auth.getSession().then(({ data }) => {
+        void supabase.auth.getSession().then(({ data }: { data: { session: Session | null } }) => {
           if (data.session?.user?.id) {
             void PlatformAnalyticsService.recordSessionHeartbeat(data.session.user.id);
           }
@@ -549,6 +550,44 @@ export const AuthProvider: React.FC<React.PropsWithChildren> = ({ children }) =>
     }
   };
 
+  const verifySignupOtp = async ({ email, token }: { email: string; token: string }) => {
+    setIsSubmitting(true);
+
+    try {
+      const normalized = email.trim().toLowerCase();
+      const cleanedToken = token.replace(/[^0-9]/g, '').trim();
+      if (!normalized || !normalized.includes('@')) {
+        throw new Error('Enter your airline work email address first.');
+      }
+      if (cleanedToken.length < 6) {
+        throw new Error('Enter the 6-digit verification code from your airline email.');
+      }
+
+      const { data, error } = await supabase.auth.verifyOtp({
+        email: normalized,
+        token: cleanedToken,
+        type: 'signup',
+      });
+
+      if (error) {
+        throw error;
+      }
+
+      if (data.session) {
+        setSession(data.session);
+      }
+
+      if (data.user) {
+        void PlatformAnalyticsService.recordSessionHeartbeat(data.user.id, true);
+        await syncVerifiedProfile(data.user);
+      }
+    } catch (error) {
+      throw normalizeAuthError(error);
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
   const signInWithWorkEmail = async ({ email, password }: { email: string; password: string }) => {
     setIsSubmitting(true);
 
@@ -679,6 +718,7 @@ export const AuthProvider: React.FC<React.PropsWithChildren> = ({ children }) =>
       isPasswordRecoveryFlow,
       signUpWithWorkEmail,
       resendVerificationEmail,
+      verifySignupOtp,
       signInWithWorkEmail,
       sendPasswordRecoveryEmail,
       updatePassword,

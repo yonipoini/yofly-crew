@@ -27,7 +27,7 @@ export default function AuthScreen() {
   const router = useRouter();
   const params = useLocalSearchParams<{ mode?: string; page?: string; email?: string }>();
   const { theme } = useTheme();
-  const { signUpWithWorkEmail, resendVerificationEmail, signInWithWorkEmail, isSubmitting } = useAuth();
+  const { signUpWithWorkEmail, resendVerificationEmail, verifySignupOtp, signInWithWorkEmail, isSubmitting } = useAuth();
   const styles = useMemo(() => createStyles(theme), [theme]);
   const [mode, setMode] = useState<AuthMode>(params.mode === 'signup' ? 'signup' : 'signin');
   const [page, setPage] = useState<AuthPage>(params.page === 'intro' ? 'intro' : 'form');
@@ -38,6 +38,7 @@ export default function AuthScreen() {
   const [showPassword, setShowPassword] = useState(false);
   const [authError, setAuthError] = useState('');
   const [pendingConfirmEmail, setPendingConfirmEmail] = useState('');
+  const [otpCode, setOtpCode] = useState('');
   const [resendCooldown, setResendCooldown] = useState(false);
   const [approvedDomains, setApprovedDomains] = useState<AirlineDomainRecord[]>([]);
   const [agreedToEula, setAgreedToEula] = useState(false);
@@ -91,6 +92,19 @@ export default function AuthScreen() {
     }
   };
 
+  const handleVerifyOtp = async () => {
+    setAuthError('');
+    const targetEmail = (pendingConfirmEmail || email).trim().toLowerCase();
+    try {
+      await verifySignupOtp({ email: targetEmail, token: otpCode });
+      setOtpCode('');
+      setPendingConfirmEmail('');
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Invalid or expired code. Tap Resend Verification Email for a fresh code.';
+      setAuthError(message);
+    }
+  };
+
   const handleSubmit = async () => {
     setAuthError('');
 
@@ -123,7 +137,7 @@ export default function AuthScreen() {
         setPendingConfirmEmail(result.normalizedEmail);
         Alert.alert(
           'Check Your Airline Email',
-          `We sent a verification link from YoFly Crew (verify@auth.yoflycrew.com) to ${result.normalizedEmail}${result.airlineName ? ` (${result.airlineName})` : ''}.\n\nTap the link in your work email to verify your crew status, then sign in to finish setting up your profile.`
+          `We sent a 6-digit verification code & link from YoFly Crew (verify@auth.yoflycrew.com) to ${result.normalizedEmail}${result.airlineName ? ` (${result.airlineName})` : ''}.\n\nEnter the 6-digit code right here (works great with Outlook!) or tap the link in your email to verify.`
         );
         setMode('signin');
         setPassword('');
@@ -385,9 +399,37 @@ export default function AuthScreen() {
                     <View style={styles.resendBannerHeader}>
                       <Ionicons name="mail-unread-outline" size={18} color={theme.colors.accent} />
                       <Text style={styles.resendBannerText}>
-                        Verification link sent to {pendingConfirmEmail}. Tap it in your work inbox, then sign in below.
+                        Sent to {pendingConfirmEmail}. Enter the 6-digit code from your email (or tap the link):
                       </Text>
                     </View>
+                    <View style={styles.inputWrap}>
+                      <Ionicons name="keypad-outline" size={18} color={theme.colors.textMuted} />
+                      <TextInput
+                        value={otpCode}
+                        onChangeText={(value) => {
+                          setOtpCode(value.replace(/[^0-9]/g, '').slice(0, 6));
+                          setAuthError('');
+                        }}
+                        placeholder="6-digit code (e.g. 482910)"
+                        placeholderTextColor={theme.colors.textMuted}
+                        keyboardType="number-pad"
+                        maxLength={6}
+                        style={styles.input}
+                      />
+                    </View>
+                    <TouchableOpacity
+                      style={[
+                        styles.submitButton,
+                        { paddingVertical: 12 },
+                        (isSubmitting || otpCode.length < 6) && styles.submitButtonDisabled,
+                      ]}
+                      disabled={isSubmitting || otpCode.length < 6}
+                      onPress={() => void handleVerifyOtp()}
+                    >
+                      <Text style={styles.submitText}>
+                        {isSubmitting ? 'Verifying...' : 'Verify Code & Sign In'}
+                      </Text>
+                    </TouchableOpacity>
                     <TouchableOpacity
                       style={[styles.resendBtn, (isSubmitting || resendCooldown) && styles.submitButtonDisabled]}
                       disabled={isSubmitting || resendCooldown}
